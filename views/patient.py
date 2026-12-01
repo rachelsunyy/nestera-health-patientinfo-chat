@@ -1,4 +1,4 @@
-"""Patient page: pick your name, then the daily check-in chat."""
+"""Patient page: pick your name, sign in, then the daily check-in chat."""
 
 import logging
 from dataclasses import dataclass, field
@@ -54,8 +54,9 @@ def begin(patient_id: str) -> None:
         )
 
 
-def start_over() -> None:
-    st.session_state.checkin = None
+def choose_another_name() -> None:
+    """From the sign-in card back to the name picker, for a patient who picked the wrong name."""
+    st.session_state.patient_choice = None
     st.query_params.clear()
 
 
@@ -63,18 +64,30 @@ db = get_db()
 names = patient_names(db)
 st.set_page_config(page_title="Daily Check-In · Nestera Health")
 ui_theme.brand_header()
-auth.require_sign_in("patient")
-auth.sign_out_bar("patient")
 
-if "checkin" not in st.session_state:
-    st.session_state.checkin = None
+# The patient says who they are first (a ?patient= link does this for them), then signs in,
+# and the check-in starts. Sign out clears both, so the next person starts at the name picker.
+if "patient_choice" not in st.session_state:
     linked = st.query_params.get("patient")
-    if linked in names:
-        begin(linked)
-    elif linked:
+    st.session_state.patient_choice = linked if linked in names else None
+    if linked and linked not in names:
         st.info("We couldn't find that check-in link. Please choose your name below.")
 
-session: CheckinSession | None = st.session_state.checkin
+choice: str | None = st.session_state.patient_choice
+if choice is not None:
+    auth.require_sign_in(
+        "patient", subtitle=f"Checking in as {names[choice]}. Sign in to start today's check-in.",
+        back=("Choose a different name", choose_another_name),
+    )
+if auth.is_signed_in("patient"):
+    auth.sign_out_bar("patient")
+
+if choice is not None and st.session_state.get("checkin") is None:
+    begin(choice)
+    if st.session_state.checkin is None:     # begin() explained why; the picker below lets them try again
+        st.session_state.patient_choice = choice = None
+
+session: CheckinSession | None = st.session_state.get("checkin")
 
 if session is None:
     ui_theme.hero("Who is checking in today?", date.today().strftime("%A, %B %d, %Y"))
@@ -86,11 +99,11 @@ if session is None:
             "Your name", list(names), index=None, format_func=names.get, placeholder="Choose your name",
         )
         with st.container(horizontal=True, horizontal_alignment="center"):
-            start = st.button("Start", type="primary", disabled=chosen is None, key="start", icon=":material/arrow_forward:")
+            start = st.button("Continue", type="primary", disabled=chosen is None, key="start",
+                              icon=":material/arrow_forward:")
     if start:
-        begin(chosen)
-        if st.session_state.checkin:
-            st.rerun()
+        st.session_state.patient_choice = chosen
+        st.rerun()
     st.stop()
 
 agent = session.agent
@@ -118,9 +131,10 @@ if session.done:
             "✅ **Check-in complete!** Your responses have been saved "
             "and your care team will review them."
         )
-with st.container(horizontal=True, horizontal_alignment="center"):
-    new_checkin = session.done and st.button("Start a new check-in", type="secondary", icon=":material/refresh:")
-    st.button("Not you? Start over", type="tertiary", on_click=start_over)
+new_checkin = False
+if session.done:
+    with st.container(horizontal=True, horizontal_alignment="center"):
+        new_checkin = st.button("Start a new check-in", type="secondary", icon=":material/refresh:")
 if new_checkin:
     begin(agent.patient_id)
     if st.session_state.checkin:

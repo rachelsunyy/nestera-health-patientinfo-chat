@@ -53,12 +53,13 @@ def test_start_is_disabled_until_a_name_is_chosen(db, open_page):
     assert not at.button(key="start").disabled
 
 
-def test_patient_link_skips_the_picker_and_start_over_returns_to_it(db, open_page):
+def test_patient_link_skips_the_picker_and_the_check_in_has_no_start_over(db, open_page):
     at = open_page("patient", patient="patient_002")
     assert not at.selectbox
     assert at.chat_message[0].markdown[0].value.startswith("Hello Robert!")
+    assert not any("Start over" in b.label for b in at.button)   # the name is chosen before sign-in
 
-    next(b for b in at.button if b.label == "Not you? Start over").click().run()
+    next(b for b in at.button if b.label == "Sign out").click().run()
     assert not at.chat_message
     assert "Who is checking in today?" in screen_text(at)
 

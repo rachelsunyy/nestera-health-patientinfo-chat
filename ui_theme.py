@@ -82,9 +82,15 @@ h1, h2, h3, .nh-hero h1 { color: var(--nh-ink); font-family: var(--nh-serif) !im
 /* Patient roster: one keyed container per row, info grid plus an Open button */
 .st-key-roster { background: var(--nh-surface); border: 1px solid var(--nh-line); border-radius: 12px;
                  overflow: hidden; gap: 0; }
-.st-key-roster > div { padding: 0.55rem 1rem; }
-.st-key-roster > div:last-child { padding-bottom: 0.9rem; }   /* keep wrapped text off the card's bottom edge */
-[class*="st-key-roster_row_"] { border-top: 1px solid var(--nh-line); }
+/* Each row's divider is on the row itself, so its top space goes inside the row (below the line)
+   and its bottom space on the wrapper: equal room above and below the text and the Open button. */
+.st-key-roster > div { padding: 0 1rem 0.65rem; }
+.st-key-roster > div:first-child { padding-top: 0.8rem; }      /* header off the card's top edge */
+[class*="st-key-roster_row_"] { border-top: 1px solid var(--nh-line); padding-top: 0.65rem; }
+/* Streamlit gives markdown a -1rem bottom margin, so the row text overflowed its column and the
+   vertically centered Open button sat high, against the line above. Zero it so both columns
+   measure the same height and the button lines up with the text. */
+.st-key-roster [data-testid="stMarkdownContainer"] { margin-bottom: 0; }
 /* Open buttons sit centered in their column, level with the row */
 [class*="st-key-open_"] { display: flex; justify-content: center; }
 .nh-roster-row { display: grid; grid-template-columns: 1.3fr 1.6fr 1fr 1fr; gap: 1rem; align-items: center;
