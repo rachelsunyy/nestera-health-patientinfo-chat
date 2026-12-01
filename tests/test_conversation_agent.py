@@ -142,7 +142,7 @@ def test_follow_up_question_adapts_to_the_answer_and_does_not_advance_the_checkl
     assert reply.endswith(fu) and not done
     assert a.progress[0] == 1                                    # cough covered; follow-up isn't a checklist topic
     reply, _ = a.respond("Yes, it's yellow-green now")
-    assert a.responses[-1].question == fu and a.responses[-1].topic == "followup"
+    assert a.responses[-1].question == fu and a.responses[-1].topic == "cough"   # stored under its parent topic
     assert a.responses[-1].answer == "Yes, it's yellow-green now"
     assert reply.endswith(a.topics[1].canonical)                 # then back to the checklist
 
@@ -166,7 +166,8 @@ def test_follow_ups_are_capped_across_the_whole_checkin(db):
              ("red", "blue", "green", "gold", "pink", "gray", "teal", "navy", "lime", "plum", "rose", "sand")]
     a = start(db, ScriptedClient(*plans))
     run_to_end(a)
-    followups = [r for r in a.responses if r.topic == "followup"]
+    canonical = {t.canonical for t in a.topics}
+    followups = [r for r in a.responses if r.question not in canonical]
     assert len(followups) == MAX_FOLLOWUPS_TOTAL
 
 
@@ -193,13 +194,13 @@ def test_the_same_question_is_never_asked_twice(db):
 # ── skipping topics already answered ──────────────────────────────────────
 
 def test_topic_already_answered_is_skipped_with_verified_evidence_and_still_checked(db):
-    reply_text = "Cough is the same. My oxygen reading this morning was 88."
-    a = start(db, ScriptedClient(plan(covered=[("spo2", "oxygen reading this morning was 88")])))
+    reply_text = "Cough is the same. My oxygen reading this morning was 91."
+    a = start(db, ScriptedClient(plan(covered=[("spo2", "oxygen reading this morning was 91")])))
     a.respond(reply_text)
     assert "spo2" not in [t.id for t in a.remaining] and "spo2" in a.covered_ids
     saved = a.responses[-1]
-    assert saved.topic == "spo2" and saved.answer == "oxygen reading this morning was 88"
-    assert _detect_flags(a.responses)[1] == "Escalate"           # vitals rules still apply to it
+    assert saved.topic == "spo2" and saved.answer == reply_text   # the whole reply, not just the quote
+    assert _detect_flags(a.responses)[1] == "Schedule visit"     # vitals rules still apply to it
     run_to_end(a)
     asked = [r.question for r in a.responses]
     assert asked.count(next(t.canonical for t in a.topics if t.id == "spo2")) == 1   # never asked again

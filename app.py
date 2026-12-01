@@ -1,11 +1,11 @@
-"""FastAPI application — entry point for Cloud Run deployment.
+"""FastAPI REST API: the same agents and database as the Streamlit app, without the UI.
 
 Endpoints:
-  POST /patients/register                      — register a patient record
+  POST /patients/register                      — register a patient record (409 if the id exists; ?overwrite=true replaces it)
   GET  /patients                               — list all patient IDs
   GET  /patients/{patient_id}                  — get a patient's record
 
-  POST /doctor/questions/{patient_id}          — doctor adds questions for today
+  POST /doctor/questions/{patient_id}          — doctor adds questions to today's list (repeats are skipped)
   GET  /doctor/questions/{patient_id}          — see today's doctor questions
 
   POST /session/start/{patient_id}             — start a check-in session
@@ -19,14 +19,16 @@ Endpoints:
 Run locally:
   uvicorn app:app --reload --port 8080
 
-On Cloud Run:
-  CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8080"]
+The container image (Dockerfile) runs the Streamlit app, not this API, so the Cloud Run deployment in
+DEPLOY.md does not serve these endpoints. Sessions live in this process's memory: one worker only.
 """
 
 from __future__ import annotations
+import logging
 import os
 import uuid
 from datetime import date
+from time import monotonic
 from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Body
@@ -39,6 +41,8 @@ from agents.patient_agent import PatientAgent
 from agents.summary_agent import SummaryAgent
 from agents.trends import assess_trend, WINDOW
 
+log = logging.getLogger("app")
+
 
 # ── Database selection ─────────────────────────────────────────────────────
 # Local dev:   no env vars → MockPatientDatabase (JSON files on disk)
@@ -50,14 +54,33 @@ else:
 
 
 # ── In-memory session store ────────────────────────────────────────────────
-# Maps session_id → PatientAgent instance.
-# For production with multiple Cloud Run instances, replace with Redis or a shared store.
-_sessions: dict[str, PatientAgent] = {}
+# Maps session_id → (PatientAgent, monotonic() of last use), least recently used first.
+# Idle sessions expire and the oldest are dropped past the cap, so abandoned check-ins cannot pile up.
+# For production with multiple instances, replace with Redis or a shared store.
+SESSION_IDLE_SECONDS = 2 * 60 * 60
+MAX_SESSIONS = 500
+_sessions: dict[str, tuple[PatientAgent, float]] = {}
+
+
+def _expire_sessions() -> None:
+    cutoff = monotonic() - SESSION_IDLE_SECONDS
+    while _sessions and (len(_sessions) > MAX_SESSIONS or next(iter(_sessions.values()))[1] < cutoff):
+        del _sessions[next(iter(_sessions))]
+
+
+def _session(session_id: str) -> PatientAgent | None:
+    """The session's agent, marked as just used; None if it never existed, finished or expired."""
+    _expire_sessions()
+    entry = _sessions.pop(session_id, None)
+    if entry is None:
+        return None
+    _sessions[session_id] = (entry[0], monotonic())
+    return entry[0]
 
 
 app = FastAPI(
     title="Hospital-At-Home Agent",
-    description="Patient check-in collection agent powered by MedGemma",
+    description="Hospital-at-Home patient check-in collection and clinical summaries",
     version="0.1.0",
 )
 
@@ -84,7 +107,10 @@ class DoctorQuestionsRequest(BaseModel):
 # ── Patient management ─────────────────────────────────────────────────────
 
 @app.post("/patients/register", status_code=201)
-def register_patient(record: PatientRecord):
+def register_patient(record: PatientRecord, overwrite: bool = False):
+    if not overwrite and db.has_patient(record.patient_id):
+        raise HTTPException(409, f"Patient '{record.patient_id}' is already registered. "
+                                 "Send ?overwrite=true to replace their record.")
     db.save_patient(record)
     return {"patient_id": record.patient_id, "name": record.name}
 
@@ -111,8 +137,11 @@ def add_doctor_questions(patient_id: PatientId, body: DoctorQuestionsRequest):
         questions=body.questions,
         added_by=body.added_by,
     )
-    db.save_doctor_questions(dq)
-    return {"patient_id": patient_id, "date": today, "questions_saved": len(body.questions)}
+    try:
+        added = db.add_doctor_questions(dq)
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e))
+    return {"patient_id": patient_id, "date": today, "questions_saved": len(added)}
 
 @app.get("/doctor/questions/{patient_id}")
 def get_doctor_questions(patient_id: PatientId):
@@ -132,16 +161,22 @@ def start_session(patient_id: PatientId):
         raise HTTPException(404, str(e))
 
     session_id = str(uuid.uuid4())
-    _sessions[session_id] = agent
+    _sessions[session_id] = (agent, monotonic())
+    _expire_sessions()
     return SessionStartResponse(session_id=session_id, opening_message=opening)
 
 @app.post("/session/respond/{session_id}", response_model=SessionReplyResponse)
 def respond(session_id: str, body: MessageRequest):
-    agent = _sessions.get(session_id)
+    agent = _session(session_id)
     if agent is None:
-        raise HTTPException(404, f"Session '{session_id}' not found or already completed")
+        raise HTTPException(404, f"Session '{session_id}' not found, expired or already completed")
 
-    reply, done = agent.respond(body.message)
+    try:
+        reply, done = agent.respond(body.message)
+    except Exception:
+        # The session stays open, so the client can send the same answer again
+        log.exception("Could not record an answer in session %s", session_id)
+        raise HTTPException(503, "Your answers couldn't be saved — please send your last answer again.")
     if done:
         del _sessions[session_id]
 
@@ -153,14 +188,15 @@ def respond(session_id: str, body: MessageRequest):
 
 @app.get("/session/{session_id}/status")
 def session_status(session_id: str):
-    agent = _sessions.get(session_id)
+    agent = _session(session_id)
     if agent is None:
         return {"session_id": session_id, "active": False}
+    answered, total = agent.progress
     return {
         "session_id": session_id,
         "active": True,
-        "questions_total": len(agent.questions),
-        "questions_answered": agent._current_q_index - 1,
+        "questions_total": total,
+        "questions_answered": answered,
     }
 
 

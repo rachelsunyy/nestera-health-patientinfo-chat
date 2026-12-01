@@ -45,3 +45,30 @@ def test_tags_mark_what_was_removed():
 @pytest.mark.parametrize("text", ["this is better today", "this is worse than yesterday", "my cough is worse"])
 def test_ordinary_phrases_are_not_mistaken_for_names(text):
     assert "[NAME]" not in scrub(text)
+
+
+@pytest.mark.parametrize("text, forbidden", [
+    ("Call (555)123-4567", "123-4567"),
+    ("or just 555-1234", "555-1234"),
+    ("MRN: A1234567", "A1234567"),
+    ("MRN 004521", "004521"),
+    ("Born 1948-03-14", "1948-03-14"),
+    ("Mrs. O'Brien came by", "O'Brien"),
+    ("Dr. McDonald called", "Donald"),
+    ("Dr. José García called", "García"),
+])
+def test_more_identifier_formats_are_removed(text, forbidden):
+    assert forbidden not in scrub(text)
+
+
+def test_short_known_names_are_removed():
+    assert "Li" not in make_scrubber(["Wei Li"])("Li said the swelling is better")
+
+
+@pytest.mark.parametrize("text", [
+    "sugar was 45 by the way",
+    "88 may be fine",
+    "walked 10000 steps",
+])
+def test_clinical_values_are_not_mistaken_for_identifiers(text):
+    assert scrub(text) == text

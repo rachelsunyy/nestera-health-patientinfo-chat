@@ -12,8 +12,10 @@ No LLM is used here. Responses are saved to the database on completion.
 
 from __future__ import annotations
 import random
+import re
 from datetime import date
 
+from agents.vitals import vital_key
 from data.models import PatientRecord, DailyCheckIn, CheckInResponse
 from database.patient_db import PatientDatabase
 
@@ -26,11 +28,15 @@ _ACK_PHRASES = [
     "Noted — thank you.",
 ]
 
+_SAFETY_QUESTION = "Have you had any falls, felt unsafe, or had any new concerns at home today?"
+_ANYTHING_ELSE_QUESTION = "Is there anything else you would like your care team to know?"
+_STROKE_QUESTION = "Have you noticed any new weakness, numbness, or difficulty speaking today?"
 _BASE_QUESTIONS = [
     "On a scale of 1 to 10, how would you rate your overall well-being today compared to yesterday?",
-    "Have you had any falls, felt unsafe, or had any new concerns at home today?",
-    "Is there anything else you would like your care team to know?",
+    _SAFETY_QUESTION,
+    _ANYTHING_ELSE_QUESTION,
 ]
+_MAX_QUESTIONS = 12
 
 
 def _build_system_prompt(record: PatientRecord) -> str:
@@ -81,8 +87,8 @@ def _build_questions(record: PatientRecord, doctor_questions: list[str]) -> list
         add("How is your breathing today compared to your usual baseline?")
         add("Have you needed to use your rescue inhaler today? If yes, how many times?")
 
-    if "stroke" in conditions_text or "tia" in conditions_text:
-        add("Have you noticed any new weakness, numbness, or difficulty speaking today?")
+    if re.search(r"\b(?:stroke|tia|transient ischemic)\b", conditions_text):
+        add(_STROKE_QUESTION)
 
     if "kidney" in conditions_text or "renal" in conditions_text:
         add("How much fluid have you been drinking today — more or less than usual?")
@@ -98,6 +104,8 @@ def _build_questions(record: PatientRecord, doctor_questions: list[str]) -> list
             add("Did you weigh yourself today? If yes, what was the reading?")
         elif "respiratory rate" in p or "breathing rate" in p:
             add("Did you count or measure your breathing rate today? If yes, what was it?")
+        elif "blood pressure" in p or re.search(r"\bbp\b", p):
+            add("Did you check your blood pressure today? If yes, what was the reading?")
         elif "glucose" in p or "blood sugar" in p:
             if "did you check your blood sugar" not in " ".join(questions).lower():
                 add("Did you check your blood sugar today? If yes, what were the readings?")
@@ -114,7 +122,18 @@ def _build_questions(record: PatientRecord, doctor_questions: list[str]) -> list
     for q in _BASE_QUESTIONS:
         add(q)
 
-    return questions[:10]
+    # Trim to the cap from the end, but never drop a doctor's question, a reading, the medication
+    # question, or the safety, stroke and "anything else" questions.
+    def essential(q: str) -> bool:
+        return (q in doctor_questions or vital_key(q) is not None or q.startswith("Have you taken all your medications")
+                or q in (_SAFETY_QUESTION, _STROKE_QUESTION, _ANYTHING_ELSE_QUESTION))
+
+    for q in reversed(list(questions)):
+        if len(questions) <= _MAX_QUESTIONS:
+            break
+        if not essential(q):
+            questions.remove(q)
+    return questions
 
 
 class PatientAgent:
@@ -152,7 +171,7 @@ class PatientAgent:
         self.questions = _build_questions(self.record, doctor_questions)
         self._current_q_index = 0
 
-        first_name = self.record.name.split()[0]
+        first_name = (self.record.name.split() or ["there"])[0]
         n = len(self.questions)
         return (
             f"Hello {first_name}! I'm your Hospital-At-Home check-in assistant. "
@@ -169,7 +188,13 @@ class PatientAgent:
         self._current_q_index += 1
 
         if self._current_q_index >= len(self.questions):
-            self._save_checkin()
+            try:
+                self._save_checkin()
+            except Exception:
+                # Undo this answer so the patient can send it again; the earlier answers are kept.
+                self.responses.pop()
+                self._current_q_index -= 1
+                raise
             return (
                 "Thank you so much for completing today's check-in! "
                 "Your responses have been saved and your care team will review them. "

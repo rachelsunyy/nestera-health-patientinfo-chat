@@ -157,3 +157,20 @@ def test_a_first_checkin_has_no_trend_section(db):
     summary = SummaryAgent("patient_001", db).generate(checkin.id)
     assert summary.trend_status == INSUFFICIENT and "Trend over" not in summary.summary_markdown
     assert summary.recommended_action == "Routine review"
+
+
+# ── drift inside the normal band ──────────────────────────────────────────
+
+@pytest.mark.parametrize("readings, expected", [
+    (["97.0", "98.6"], STABLE),                 # moving toward the typical value is not worsening
+    (["97", "102.5", "98.6"], IMPROVING),       # a fever coming down
+    (["98.0", "99.2"], WORSENING),              # a real upward drift past the typical value
+])
+def test_temperature_drift(readings, expected):
+    history = [day(f"2026-10-{20 + i}", (TEMP, r)) for i, r in enumerate(readings)]
+    assert assess_trend(history).status == expected
+
+
+def test_recovering_oxygen_is_not_worsening():
+    history = [day(f"2026-10-{20 + i}", (SPO2, r)) for i, r in enumerate(["99", "85", "96"])]
+    assert assess_trend(history).status == IMPROVING

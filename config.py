@@ -6,6 +6,11 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+
+class ConfigError(ValueError):
+    """A setting has a value the app must not run with."""
+
+
 # ── Storage ────────────────────────────────────────────────────────────────
 BASE_DIR = Path(__file__).parent
 DATA_DIR = BASE_DIR / "patient_data"
@@ -52,9 +57,12 @@ AI_ASSIST_ENABLED = os.getenv("AI_ASSIST_ENABLED", "false").lower() == "true"
 #                               meaning a BAA covering the chosen route is signed and on file.
 AI_DATA_MODE = os.getenv("AI_DATA_MODE", "").lower()
 AI_BAA_CONFIRMED = os.getenv("AI_BAA_CONFIRMED", "false").lower() == "true"
-AI_PROVIDER = os.getenv("AI_PROVIDER", "anthropic")        # "anthropic" or "vertex"
+AI_PROVIDERS = ("anthropic", "vertex")
+AI_PROVIDER = os.getenv("AI_PROVIDER", "anthropic").strip().lower()   # one of AI_PROVIDERS
 GCP_PROJECT = os.getenv("GCP_PROJECT")                     # vertex only
 GCP_REGION = os.getenv("GCP_REGION", "global")             # vertex only
+# AI_AUDIT_SALT: secret key for the patient reference in the AI audit log (read by agents/ai_audit.py).
+# Required when AI_DATA_MODE=phi.
 
 # Models stratified by reasoning requirement (override with env vars)
 AI_MODEL_TRIAGE = os.getenv("AI_MODEL_TRIAGE", "claude-haiku-5-5")    # every check-in: cheap, fast, low reasoning

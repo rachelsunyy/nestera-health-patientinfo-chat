@@ -5,6 +5,10 @@
 **/.env
 **/*.env
 **/.env.*
+.streamlit/secrets.toml
+**/*-key.json
+**/service-account*.json
+**/credentials*.json
 
 # Local and third-party data
 patient_data/

@@ -51,3 +51,61 @@ def test_highest_severity_wins_across_answers():
 def test_flag_message_includes_question_and_answer():
     flagged, _ = _detect_flags([CheckInResponse(question="Any falls?", answer="I fell")])
     assert flagged == ['Patient said "I fell" when asked: Any falls?']
+
+
+# ── negation scope ────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("answer, expected", [
+    ("My wound won't stop bleeding", "Escalate"),                 # "won't" does not deny the bleeding
+    ("Nothing helps the chest pain", "Escalate"),                 # "nothing" negates "helps", not the pain
+    ("I can't walk without chest pain", "Escalate"),              # double negative reports the pain
+    ("I can't lie flat without being short of breath", "Schedule visit"),
+    ("No appetite and fell twice", "Schedule visit"),             # "and" ends the scope of "no"
+    ("No fever, fell twice", "Schedule visit"),                   # a comma ends the scope for an action
+    ("No, but I fell yesterday", "Schedule visit"),
+])
+def test_negation_does_not_hide_a_reported_symptom(answer, expected):
+    assert action_for(answer) == expected
+
+
+@pytest.mark.parametrize("answer", [
+    "No chest pain, shortness of breath, or bleeding",            # one "no" covers the whole list
+    "No dizziness, confusion, or falls",
+    "No, I haven't fallen",
+    "I walked without chest pain",
+    "Cough is not any worse",
+])
+def test_negation_covers_lists_and_fillers(answer):
+    assert action_for(answer) == "Routine review"
+
+
+@pytest.mark.parametrize("answer", [
+    "I fell asleep early last night",
+    "I skipped breakfast",
+    "Watched the leaves fall outside the window",
+])
+def test_everyday_phrases_are_not_concerns(answer):
+    assert action_for(answer) == "Routine review"
+
+
+# ── yes/no answers ────────────────────────────────────────────────────────
+
+FALLS = "Have you had any falls, felt unsafe, or had any new concerns at home today?"
+NEURO = "Have you noticed any new weakness, numbness, or difficulty speaking today?"
+SWELLING = "Have you noticed any new or worsening swelling in your legs, ankles, or feet?"
+MEDS = "Have you taken all your medications today as scheduled? (Your medications include: Furosemide 40 mg.)"
+
+
+@pytest.mark.parametrize("question, answer, expected", [
+    (FALLS, "Yes", "Schedule visit"),
+    (NEURO, "Yes, my left arm is weak", "Escalate"),
+    (SWELLING, "A little", "Schedule visit"),
+    (MEDS, "No", "Schedule visit"),
+    (MEDS, "No, I missed my evening dose", "Schedule visit"),
+    (MEDS, "No problems, took them all", "Routine review"),
+    (MEDS, "Yes", "Routine review"),
+    (FALLS, "No", "Routine review"),
+    (NEURO, "No", "Routine review"),
+])
+def test_yes_no_answers_carry_the_question(question, answer, expected):
+    assert action_for(answer, question) == expected

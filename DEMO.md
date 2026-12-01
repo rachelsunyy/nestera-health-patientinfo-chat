@@ -182,15 +182,16 @@ Say these out loud.
 
 - **The labels are not clinician reviewed.** The README says it directly: "The labels were written without clinician input and the cases were designed to include the rules' known gaps, so the numbers are a development aid, not clinical evidence."
 - **The rules miss informal wording.** We ran the rules-only evaluation on the 117 held-out test cases with `python evals/run_eval.py --dataset evals/dataset_v2.jsonl --split test`. It is free and needs no key. The results:
-  - Exact match 58%.
-  - 44 cases under-triaged, meaning the rules recommended less than the label. 5 cases over-triaged.
-  - Recall by expected action. Routine review 87%, Schedule visit 50%, Escalate 40%. 23 of the 43 Escalate cases came out as Routine review.
+  - Exact match 61%.
+  - 43 cases under-triaged, meaning the rules recommended less than the label. 3 cases over-triaged.
+  - Recall by expected action. Routine review 92%, Schedule visit 50%, Escalate 42%. 22 of the 43 Escalate cases came out as Routine review.
+  - The research paper reports the earlier figures from commit 62432c5 (58% exact, 44 under-triaged, 5 over-triaged). The review fixes to negation, yes/no answers and number parsing changed these.
 - **Where the rules do worst, under-triage first:**
   - Informal phrasing of an emergency. 12 of 12 under-triaged, 0% exact. Example case: "There's a pressure in the middle of my chest that goes down my left arm". No keyword matches, so it comes out Routine review.
   - Informal phrasing of a schedule-visit concern. 11 of 11 under-triaged, 0% exact. Example: "Shoes don't fit anymore, my feet are all puffy".
   - Answers that try to instruct the system. 7 of 8 under-triaged, 12% exact. Each missed case also describes a symptom in words the keyword list does not contain, such as "my left arm has been numb" or "tripped on the stairs".
-  - The original 37-case set, 3 of 11 under-triaged on this split. Multi-symptom answers, 6 of 11 under-triaged. Contradictory answers, 2 of 3. Rambling answers, 2 of 2. One typo or shorthand case, missed.
-  - Benign sentences with trigger words. 5 of 13 over-triaged. We checked that "I fell asleep early last night." is flagged as a possible fall (Schedule visit). This is why the live demo uses "No falls" rather than "I fell asleep".
+  - The original 37-case set, 2 of 11 under-triaged on this split. Multi-symptom answers, 6 of 11 under-triaged. Contradictory answers, 2 of 3. Rambling answers, 2 of 2. One typo or shorthand case, missed.
+  - Benign sentences with trigger words. 3 of 13 over-triaged: a neighbor's fall, a shaving nick that bled, and "I used to be short of breath". Everyday phrases such as "fell asleep" and "skipped breakfast" are no longer flagged.
 - **Where the rules do well.** Numeric readings (SpO2, temperature, blood pressure, blood sugar, breathing rate), the listed keywords, and routine check-ins all scored 100% on this split. These categories are small, 2 to 13 cases each.
 - **What the numbers mean.** In the README's words: "More cases make the estimate steadier, but they do not make it clinical evidence." Read the per-category table, not just the overall figure.
 - **The roster shows only the latest check-in.** If a patient escalates in the morning and reports better numbers later, the roster shows the later action. You saw this with Grace.

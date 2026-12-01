@@ -32,8 +32,11 @@ _VITALS = {
 }
 VITAL_LABELS = {k: f"{v['label']} ({v['unit'].strip()})" for k, v in _VITALS.items()}
 
-# Slow drifts inside the normal band that still matter: key -> (adverse direction, drift size)
-_DRIFT = {"spo2": (-1, 3.0), "temperature": (+1, 1.0), "resp_rate": (+1, 4.0)}
+# Slow drifts that still matter: key -> (adverse direction, drift size, typical value).
+# A drift counts only when the latest reading sits past the typical value, and not when it has improved
+# since the previous check-in and is back inside the normal band. So 97.0 -> 98.6 °F, a fever coming
+# down, or SpO2 99 -> 85 -> 96 is not "worsening", but SpO2 96 -> 89 -> 93 still is.
+_DRIFT = {"spo2": (-1, 3.0, 97.0), "temperature": (+1, 1.0, 98.6), "resp_rate": (+1, 4.0, 16.0)}
 
 _WORSE = ("not better", "no better", "not improving", "worse", "worsening", "more swollen", "more short of breath",
           "more tired", "more dizzy", "more pain", "getting worse")
@@ -119,9 +122,10 @@ def _vital_signals(points: list[CheckInPoint]) -> tuple[list[str], list[str]]:
             worse.append(f"{spec['label']} moving outside the normal range: {trail}")
             continue
         if key in _DRIFT:
-            direction, size = _DRIFT[key]
+            direction, size, typical = _DRIFT[key]
             change = direction * latest - min(direction * v for v in prior)   # move away from the best earlier reading
-            if change >= size:
+            recovered = direction * (latest - prior[-1]) < 0 and dist == 0
+            if change >= size and direction * (latest - typical) > 0 and not recovered:
                 worse.append(f"{spec['label']} drifting the wrong way: {trail}")
                 continue
         if dist < base_dist - spec["margin"]:

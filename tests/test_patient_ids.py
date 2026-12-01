@@ -171,3 +171,21 @@ def test_cli_rejects_crafted_ids_before_touching_storage(db, tmp_path, monkeypat
     assert exit_.value.code == 2
     assert "id must be" in capsys.readouterr().err
     assert tree(tmp_path.parent) == before
+
+
+@pytest.mark.parametrize("checkin_id", ["../../../escaped", "2026-11-01/../../x", "x", "2026-11-01T17:30:05", " 2026-11-01"])
+def test_a_crafted_checkin_id_is_refused_before_it_can_name_a_file(db, tmp_path, checkin_id):
+    before = tree(tmp_path.parent)
+    with pytest.raises(ValidationError, match="check-in id must be"):
+        db.save_checkin(DailyCheckIn(patient_id="patient_001", id=checkin_id))
+    with pytest.raises(ValidationError, match="check-in id must be"):
+        ClinicalSummary(patient_id="patient_001", date="2026-11-01", checkin_id=checkin_id, summary_markdown="")
+    assert tree(tmp_path.parent) == before
+
+
+def test_derived_checkin_ids_still_pass_validation():
+    checkin = DailyCheckIn(patient_id="patient_001", date="2026-11-01", timestamp="2026-11-01T17:30:05.123456")
+    assert checkin.id == "2026-11-01T17-30-05.123456"
+    fresh = DailyCheckIn(patient_id="patient_001")
+    assert fresh.id.startswith(f"{fresh.date}T")
+    assert ClinicalSummary(patient_id="patient_001", date="2026-11-01", summary_markdown="").checkin_id == "2026-11-01"

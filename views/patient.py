@@ -15,12 +15,15 @@ from views.shared import get_db, patient_names
 
 log = logging.getLogger("views.patient")
 
+SAVE_FAILED = "Your answers couldn't be saved — please send your last answer again."
+
 
 @dataclass
 class CheckinSession:
     agent: PatientAgent | ConversationalPatientAgent
     messages: list[dict] = field(default_factory=list)
     done: bool = False
+    notice: str = ""     # shown once above the chat box, e.g. after an answer could not be saved
 
 
 def start_checkin(patient_id: str) -> CheckinSession:
@@ -117,17 +120,25 @@ if session.done:
 st.button("Not you? Start over", type="tertiary", on_click=start_over)
 
 if not session.done:
+    if session.notice:
+        st.error(session.notice)
+        session.notice = ""
     user_input = st.chat_input("Type your answer here and press Enter…")
     if user_input:
-        session.messages.append({"role": "user", "content": user_input})
         with st.chat_message("user", avatar="🙋"):
             st.markdown(user_input)
 
-        reply, done = agent.respond(user_input)
+        try:
+            reply, done = agent.respond(user_input)
+        except Exception:
+            # PatientAgent undoes an answer whose save failed, so the chat drops it too and the patient sends it again
+            log.exception("Could not record an answer for %s", agent.patient_id)
+            session.notice = SAVE_FAILED
+            st.rerun()
 
         with st.chat_message("assistant", avatar="🏥"):
             st.markdown(reply)
-        session.messages.append({"role": "assistant", "content": reply})
+        session.messages += [{"role": "user", "content": user_input}, {"role": "assistant", "content": reply}]
         session.done = done
 
         if done:

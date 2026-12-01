@@ -5,7 +5,7 @@ A conversational check-in chatbot for Hospital-At-Home programs. Patients comple
 ## How It Works
 
 **Patient side**
-The patient opens `/patient`, picks their name, and the chatbot immediately starts asking 8–10 questions personalized to their conditions, medications, and monitoring parameters. No AI model is called — questions are built directly from the patient's medical record. The patient types answers in plain language and presses Enter after each one.
+The patient opens `/patient`, picks their name, and the chatbot immediately starts asking 8–12 questions personalized to their conditions, medications, and monitoring parameters. Unless the optional conversational mode is turned on (see "Conversational check-in" below), no AI model is called — questions are built directly from the patient's medical record. The patient types answers in plain language and presses Enter after each one.
 
 **Doctor / Nurse side**
 As soon as the patient finishes, a clinical note is automatically generated from their exact responses. The doctor opens `/clinician`, clicks **Open** on the patient's row in the roster, and sees a structured note with all Q&A pairs, any flagged concerns (missed medications, worsening symptoms, etc.), and a recommended action: Routine review / Schedule visit / Escalate.
@@ -13,8 +13,8 @@ As soon as the patient finishes, a clinical note is automatically generated from
 ## Features
 
 - Personalized questions built from each patient's conditions, medications, and monitoring parameters
-- Doctor-specified questions added per patient per day (shown first in the check-in)
-- Clinical summary derived entirely from patient responses — no hallucinations, no fabrication
+- Doctor-specified questions added per patient per day (shown first in that day's check-ins; saving more adds to the day's list)
+- Clinical summary built by rules from the patient's own responses. The optional AI overview (off by default) is model-written and labelled as AI-assisted in the note
 - Automatic flagging of concerning answers: keyword matching with negation ("no falls" is not flagged) plus numeric checks on reported vitals (SpO2, temperature, blood pressure, blood glucose, breathing rate)
 - Trend tracking across check-ins: each check-in is compared with earlier ones and labelled Improving / Stable / Worsening, with reasons
 - Clinician dashboard with a today's-check-ins overview, status chips and recommended action per patient
@@ -46,8 +46,8 @@ gcloud run deploy hah-agent-ui \
   --memory=1Gi --cpu=1 \
   --set-env-vars GCS_BUCKET=nestera-health-hah-agent
 
-# Seed the bucket with the demo patients (repeat on demo day)
-TZ=UTC python scripts/seed_demo.py --gcs-bucket nestera-health-hah-agent --reset
+# Seed the bucket with the demo patients (repeat on demo day), on the container's clock
+TZ=America/Chicago python scripts/seed_demo.py --gcs-bucket nestera-health-hah-agent --reset
 ```
 
 The image installs the pinned versions in `requirements.lock`, not the ranges in `requirements.txt`. After editing `requirements.txt`, regenerate the lock and re-run the tests against it, as described in DEPLOY.md under "Refreshing the lock".
@@ -89,10 +89,11 @@ Each patient's folder (or `patients/<patient_id>/` in the bucket) holds `record.
 Other entry points (all use the same agents and database layer):
 
 ```bash
-python cli.py list-patients                      # terminal version of the check-in
-python cli.py checkin --patient patient_001
-python cli.py summary --patient patient_001        # today's latest check-in; --checkin <id> for another
-uvicorn app:app --reload --port 8080             # REST API (see docstring in app.py)
+python cli.py load-patient --file sample_data/patient_001.json   # register the patient first
+python cli.py list-patients
+python cli.py checkin --patient patient_001                      # terminal version of the check-in
+python cli.py summary --patient patient_001                      # today's latest check-in; --checkin <id> for another
+uvicorn app:app --reload --port 8080                             # REST API (see docstring in app.py); not in the container image
 ```
 
 ### Run the tests
@@ -137,8 +138,9 @@ The chatbot generates more specific questions when `conditions`, `medications`, 
 
 `agents/summary_agent.py` and `agents/vitals.py` scan each answer and set the recommended action to the most severe finding:
 
-- **Keywords** (e.g. "chest pain", "fell", "didn't take", "short of breath"). Matching is by whole word, and a phrase is ignored when negated nearby ("no falls", "not short of breath").
-- **Vital-sign numbers**, read from the answers to the SpO2, temperature, blood pressure, blood sugar and breathing-rate questions. Example defaults: SpO2 below 90% escalates and below 92% schedules a visit; BP at or above 180/120 escalates and at or above 160/100 schedules a visit.
+- **Keywords** (e.g. "chest pain", "fell", "didn't take", "short of breath"). Matching is by whole word. A phrase is ignored only when a negator comes right before it, with nothing but filler words or a list of other symptoms in between: "no falls", "haven't had any falls" and "no chest pain, shortness of breath, or bleeding" are not flagged, but "won't stop bleeding", "nothing helps the chest pain" and "no appetite and fell twice" are. Everyday phrases such as "fell asleep" and "skipped breakfast" are not flagged.
+- **Yes/no answers.** A plain "yes" to the falls, weakness/numbness, swelling, fever or low-sugar question carries that question's concern (weakness or numbness escalates), and a "no" or a missed dose on the medication question schedules a visit.
+- **Vital-sign numbers**, read from the answers to the SpO2, temperature (and fever), blood pressure, blood sugar and breathing-rate questions. Clock times and numbers with another unit or label ("pulse 72", "24 units", "60 seconds") are ignored; spelled-out numbers, a lone systolic ("my BP was 190") and mmol/L glucose are understood. Example defaults: SpO2 below 90% escalates and below 92% schedules a visit; BP at or above 180/120 escalates and at or above 160/100 schedules a visit.
 
 > The thresholds in `agents/vitals.py` are general-purpose **demo values**. They must be reviewed by the clinical team before any real use and ideally made patient-specific (for example, a COPD patient's normal SpO2 is lower).
 
@@ -146,7 +148,7 @@ The chatbot generates more specific questions when `conditions`, `medications`, 
 
 `agents/trends.py` (no AI, no extra data collected) compares the latest check-in with up to four earlier ones (two check-ins on the same day count separately) and labels the patient **Worsening**, **Improving**, **Stable**, or **Not enough data** (fewer than two check-ins). Each label comes with reasons the clinician can verify against the raw answers.
 
-- **Vital readings** (SpO2, temperature, systolic BP, blood sugar, breathing rate) are compared with the earlier readings: moving further outside a normal band, or a slow drift the wrong way inside it (for example SpO2 98 → 97 → 95), counts as worsening; moving back toward normal counts as improving.
+- **Vital readings** (SpO2, temperature, systolic BP, blood sugar, breathing rate) are compared with the earlier readings: moving further outside a normal band, or a slow drift the wrong way past the typical value (for example SpO2 98 → 97 → 95), counts as worsening; moving back toward normal counts as improving. A reading that has recovered since the last check-in and is back inside the band is not a drift (SpO2 99 → 85 → 96, or a fever coming down).
 - **Symptom reports**: answers saying "worse" (negation-aware: "not worse" doesn't count; "not better" does) on two of the last three check-ins, or more worse reports than last time.
 - **Recommended action** rising above anything seen earlier in the window.
 
@@ -184,7 +186,7 @@ Models are stratified by how much reasoning each job needs (override with env va
 | Summary | Short, grounded overview for the clinician | every check-in | `claude-sonnet-5-5` | medium |
 | Review | Second look and rationale | only when the action is *Escalate* or AI raised it | `claude-opus-5-5` | high |
 
-Enable it by setting `AI_ASSIST_ENABLED=true`, an explicit `AI_DATA_MODE` (`synthetic` for demo patients; `phi` for real data, which also requires `AI_BAA_CONFIRMED=true`), and credentials: `ANTHROPIC_API_KEY`, or `AI_PROVIDER=vertex` with `GCP_PROJECT` and `GCP_REGION` to use Claude through Google Cloud. With no `AI_DATA_MODE` set, AI stays off. Code is in `agents/llm_assist.py`; tests use a fake client, so no key is needed to run them.
+Enable it by setting `AI_ASSIST_ENABLED=true`, an explicit `AI_DATA_MODE` (`synthetic` for demo patients; `phi` for real data, which also requires `AI_BAA_CONFIRMED=true`), and credentials: `ANTHROPIC_API_KEY`, or `AI_PROVIDER=vertex` with `GCP_PROJECT` and `GCP_REGION` to use Claude through Google Cloud. `AI_PROVIDER` must be `anthropic` or `vertex`; any other value stops the app with a configuration error instead of silently picking a provider. In `phi` mode, `AI_AUDIT_SALT` must also be set to a secret value, because it keys the hash of each patient reference in the AI audit log. With no `AI_DATA_MODE` set, AI stays off. Code is in `agents/llm_assist.py`; tests use a fake client, so no key is needed to run them.
 
 Data handling built into every model call:
 - Only condition names and the question/answer text are sent, never the patient's name, date of birth, contact details or ID.
@@ -256,6 +258,7 @@ There is no "HIPAA-approved model". What matters is the **agreement and service*
 │   ├── landing.py            # / : choose the patient or the clinician experience
 │   ├── patient.py            # /patient : name picker, then the check-in chat
 │   ├── clinician.py          # /clinician : roster, then one patient's summary, trends and questions
+│   ├── registration.py       # Reads an uploaded patient record JSON: new, existing, or why it was rejected
 │   └── shared.py             # Database connection and patient names shared by the pages
 ├── ui_theme.py               # Branding, CSS and small HTML components for the UI
 ├── .streamlit/config.toml    # Streamlit theme
@@ -267,6 +270,7 @@ There is no "HIPAA-approved model". What matters is the **agreement and service*
 │   ├── deid.py               # Scrubs identifiers before text goes to a model
 │   ├── ai_audit.py           # Audit log of model calls (no content)
 │   ├── summary_agent.py      # Flags concerns and generates the clinical note
+│   ├── trends.py             # Improving / Stable / Worsening across recent check-ins
 │   └── vitals.py             # Numeric vital-sign thresholds
 ├── database/
 │   └── patient_db.py         # Mock (local JSON) and GCS backends
@@ -280,11 +284,14 @@ There is no "HIPAA-approved model". What matters is the **agreement and service*
 ├── tests/                    # pytest suite
 ├── evals/                    # Labeled synthetic check-ins + triage evaluation runner
 ├── DEMO.md                   # Sponsor demo script
+├── DEPLOY.md                 # Step-by-step Cloud Run deployment guide
 ├── app.py                    # FastAPI REST API (alternative to the Streamlit UI)
 ├── cli.py                    # Terminal check-in (uses the same database layer as the app)
 ├── guardrails/safety.py      # Advice-wording check used by the conversational check-in
 ├── config.py                 # Paths and settings
-├── Dockerfile                # Container definition for Cloud Run
+├── Dockerfile                # Container definition for Cloud Run (runs the Streamlit app)
+├── .dockerignore             # Keeps secrets, patient data and tooling out of the image
+├── .gcloudignore             # Keeps the same files out of the Cloud Build upload
 ├── cloudbuild.yaml           # Google Cloud Build configuration
 ├── requirements.txt          # Runtime dependencies (edit this one)
 ├── requirements.lock         # Exact versions the image installs, generated from requirements.txt
@@ -302,7 +309,7 @@ There is no "HIPAA-approved model". What matters is the **agreement and service*
 
 ## Important Notes
 
-- **By default no AI model is used.** The patient check-in is always deterministic. Clinician summaries can optionally be enhanced with Claude (see above).
+- **By default no AI model is used.** The patient check-in is deterministic unless the optional conversational mode (`AI_CONVERSATION_ENABLED`) is turned on. Clinician summaries can optionally be enhanced with Claude (see above).
 - **No real patient data should be committed to this repository.** The `patient_data/` directory and `.env` files are excluded via `.gitignore`.
 - The app has no authentication by default. Enable Google IAM or add a password layer before using with real patient data.
 - A patient can check in more than once a day. Every check-in and its summary is kept; the dashboard shows the latest of today's check-ins and how many there were.

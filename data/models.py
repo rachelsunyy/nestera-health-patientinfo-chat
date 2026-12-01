@@ -60,7 +60,7 @@ class CheckInResponse(BaseModel):
 
 
 class DoctorQuestions(BaseModel):
-    """Questions a doctor/nurse adds for a specific patient's next check-in."""
+    """Questions a doctor/nurse adds for one patient's check-ins on one date (only that date's check-ins ask them)."""
     patient_id: PatientId
     date: str = Field(default_factory=lambda: date.today().isoformat())
     questions: list[str] = []
@@ -69,7 +69,7 @@ class DoctorQuestions(BaseModel):
 
 class DailyCheckIn(BaseModel):
     patient_id: PatientId
-    id: str = ""                   # storage key; several check-ins can share a date
+    id: str = ""                   # storage key and file name; several check-ins can share a date
     date: str = Field(default_factory=lambda: date.today().isoformat())
     timestamp: str = Field(default_factory=lambda: datetime.now().isoformat())
     responses: list[CheckInResponse] = []
@@ -81,13 +81,14 @@ class DailyCheckIn(BaseModel):
         # Legacy records stored as <date>.json get id == date from the database layer, which sorts first.
         if not self.id:
             self.id = f"{self.date}T{self.timestamp.partition('T')[2].replace(':', '-')}"
+        validate_checkin_id(self.id)
         return self
 
 
 class ClinicalSummary(BaseModel):
     patient_id: PatientId
     date: str
-    checkin_id: str = ""           # the check-in this note describes; legacy notes default to their date
+    checkin_id: str = ""           # the check-in this note describes and its file name; legacy notes default to their date
     generated_at: str = Field(default_factory=lambda: datetime.now().isoformat())
     summary_markdown: str          # Full Markdown summary for the care team
     flagged_items: list[str] = []  # Short list of items warranting clinician attention
@@ -99,4 +100,5 @@ class ClinicalSummary(BaseModel):
     def _default_checkin_id(self) -> ClinicalSummary:
         if not self.checkin_id:
             self.checkin_id = self.date
+        validate_checkin_id(self.checkin_id)
         return self

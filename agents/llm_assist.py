@@ -141,8 +141,20 @@ class AIOutcome:
     models: list[str] = field(default_factory=list)
 
 
+def _provider() -> str:
+    provider = (config.AI_PROVIDER or "").strip().lower()
+    if provider not in config.AI_PROVIDERS:
+        raise config.ConfigError(
+            f"AI_PROVIDER must be one of {', '.join(config.AI_PROVIDERS)}, not {config.AI_PROVIDER!r}")
+    return provider
+
+
 def build_client():
-    """Return an Anthropic client for the configured provider, or None if AI assist is off/unconfigured."""
+    """Return an Anthropic client for the configured provider, or None if AI assist is off/unconfigured.
+
+    Raises config.ConfigError for settings that must not run: an unknown AI_PROVIDER, or phi mode
+    without a secret AI_AUDIT_SALT.
+    """
     if not config.AI_ASSIST_ENABLED:
         return None
     if config.AI_DATA_MODE not in ("synthetic", "phi"):
@@ -151,9 +163,12 @@ def build_client():
     if config.AI_DATA_MODE == "phi" and not config.AI_BAA_CONFIRMED:
         log.warning("AI assist disabled: AI_DATA_MODE=phi requires AI_BAA_CONFIRMED=true (signed BAA on file)")
         return None
+    if config.AI_DATA_MODE == "phi":
+        ai_audit.audit_key()                # raises without a secret AI_AUDIT_SALT
+    provider = _provider()
     import anthropic
 
-    if config.AI_PROVIDER == "vertex":
+    if provider == "vertex":
         if not config.GCP_PROJECT:
             log.warning("AI_PROVIDER=vertex but GCP_PROJECT is not set; AI assist disabled")
             return None
@@ -167,6 +182,13 @@ def build_client():
 
 def _identity(text: str) -> str:
     return text
+
+
+def _rule_flagged(responses: list, rule_flags: list[str]) -> set[int]:
+    """1-based numbers of the responses that produced one of the rule flags."""
+    from agents.summary_agent import _detect_flags          # summary_agent imports this module
+    flags = set(rule_flags)
+    return {i for i, r in enumerate(responses, 1) if flags & set(_detect_flags([r])[0])}
 
 
 def _qa_block(responses: list, scrub=_identity) -> str:
@@ -315,12 +337,13 @@ class AIAssist:
         all_flags = list(rule_flags)
 
         try:
+            already_flagged = _rule_flagged(responses, rule_flags)
             for t in self.triage(conditions, responses):
                 if t.concern not in ("moderate", "urgent"):
                     continue
                 severity = ESCALATE if t.concern == "urgent" else SCHEDULE
                 r = responses[t.index - 1]
-                if not any(r.answer in f for f in rule_flags):  # skip answers the rules already flagged
+                if t.index not in already_flagged:       # skip answers the rules already flagged
                     msg = f'AI triage ({t.concern}): {t.reason} — patient said "{r.answer}"'
                     out.flags.append(msg)
                     all_flags.append(msg)

@@ -18,7 +18,8 @@ def test_questions_are_personalised_and_capped(db):
     agent.start_session()
     qs = " ".join(agent.questions).lower()
     assert "cough" in qs and "blood sugar" in qs and "blood pressure" in qs
-    assert 1 <= len(agent.questions) <= 10
+    assert "any falls" in qs and "anything else" in qs     # trimming never drops the safety questions
+    assert 1 <= len(agent.questions) <= 12
     assert len(set(agent.questions)) == len(agent.questions)
 
 
@@ -67,3 +68,49 @@ def test_summary_without_checkin_raises(db):
     import pytest
     with pytest.raises(ValueError):
         SummaryAgent("patient_003", db).generate()
+
+
+def test_three_doctor_questions_keep_every_reading_and_the_safety_question(db):
+    db.save_doctor_questions(DoctorQuestions(
+        patient_id="patient_001", questions=["Q one?", "Q two?", "Q three?"], added_by="Dr. Test"))
+    agent = PatientAgent("patient_001", db)
+    agent.start_session()
+    qs = " ".join(agent.questions).lower()
+    for topic in ("temperature", "breathing rate", "oxygen", "blood sugar", "blood pressure",
+                  "medications", "any falls", "anything else"):
+        assert topic in qs, topic
+
+
+def _sample(db, **changes):
+    return db.get_patient("patient_001").model_copy(update=changes)
+
+
+def test_blood_pressure_monitoring_gets_a_question(db):
+    from agents.patient_agent import _build_questions
+    record = _sample(db, primary_diagnosis="Sepsis", conditions=[], monitoring_parameters=["Blood pressure"])
+    assert any("blood pressure" in q.lower() for q in _build_questions(record, []))
+
+
+def test_tia_matches_only_the_whole_word(db):
+    from agents.patient_agent import _build_questions, _STROKE_QUESTION
+    from data.models import Condition
+    conditions = [Condition(**{**db.get_patient("patient_001").conditions[0].model_dump(), "name": n})
+                  for n in ("Essential hypertension", "Dementia")]
+    assert _STROKE_QUESTION not in _build_questions(_sample(db, conditions=conditions), [])
+    tia = [Condition(**{**conditions[0].model_dump(), "name": "TIA"})]
+    assert _STROKE_QUESTION in _build_questions(_sample(db, conditions=tia), [])
+
+
+def test_a_failed_save_keeps_the_answers(db, monkeypatch):
+    agent = PatientAgent("patient_001", db)
+    agent.start_session()
+    for _ in range(len(agent.questions) - 1):
+        agent.respond("Fine")
+    monkeypatch.setattr(db, "save_checkin", lambda checkin: (_ for _ in ()).throw(OSError("disk full")))
+    import pytest
+    with pytest.raises(OSError):
+        agent.respond("Last answer")
+    assert len(agent.responses) == len(agent.questions) - 1      # the last answer was rolled back
+    monkeypatch.undo()
+    _, done = agent.respond("Last answer")                        # resending it completes and saves
+    assert done and db.get_checkins_for_date("patient_001", date.today().isoformat())

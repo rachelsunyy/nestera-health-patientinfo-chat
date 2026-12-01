@@ -15,7 +15,9 @@ conversation gets through it adapts to the patient, using one model call per rep
               something worth a closer look (a symptom getting worse, something new,
               an incomplete answer). Capped, so a conversation can't run on
   * SKIPPING  a topic the patient has already answered is not asked again, but only if
-              the model quotes their exact words and the code verifies the quote
+              the model quotes their exact words and the code verifies the quote. The full
+              reply is stored under that topic and gets the same emergency check. Doctor
+              questions are never skipped
   * CLARITY   one clarifying question when an answer is too vague to use; medical
               questions are redirected to the care team
 
@@ -51,6 +53,7 @@ from agents.llm_assist import AIAssist, TurnAnalysis
 from agents.markers import EMERGENCY_MARKER, VOLUNTEERED_MARKER
 from agents.patient_agent import PatientAgent, _ACK_PHRASES
 from agents.summary_agent import _detect_flags
+from agents.vitals import vital_reading
 from data.models import CheckInResponse
 from guardrails.safety import contains_medical_advice
 
@@ -64,15 +67,47 @@ _MAX_QUESTION_WORDS = 30
 _REASSURANCE = (
     "normal", "nothing to worry", "don't worry", "do not worry", "not a concern", "sounds fine",
     "good news", "you're fine", "you are fine", "nothing serious", "no need to", "perfectly",
+    "healthy", "reassuring", "good sign", "looks good", "looks fine", "looks great", "in range", "within range",
+)
+# "92 is a good level", "that looks fine", "it sounds okay"
+_JUDGES_READING = re.compile(
+    r"\b(?:is|are|was|looks?|seems?|sounds?)\s+(?:(?:a|an|very|really|pretty|quite)\s+)*"
+    r"(?:healthy|normal|good|fine|great|ok|okay|safe|excellent|reasonable|reassuring)\b",
+    re.I,
 )
 
 # Directive or advice-like wording the model must not use with a patient (broader than guardrails/safety.py)
 _DIRECTIVE = re.compile(
     r"\b(?:you|u)\s+(?:should|must|need to|ought to|have to|had better|could try|might want to)\b"
     r"|\b(?:make sure|be sure|try to|try taking|avoid|remember to|don't forget|stop|start|increase|decrease|"
-    r"rest|drink|eat|take your|call (?:911|your doctor)|go to)\b",
+    r"rest|drink|eat|take your|call (?:911|your doctor)|go to)\b"
+    r"|\b(?:can|could|should|will|may|might|would|often|usually)\s+help\b"
+    r"|\b(?:elevat\w*|lie down|lying down|lay down|sit up|sitting up|feet up|legs up|deep breaths?)\b",
     re.I,
 )
+
+# A care instruction at the start of a sentence or clause: "Please lie down", "Okay, use your inhaler"
+_IMPERATIVE = re.compile(
+    r"(?:^|[.!?;:,]\s*)(?:(?:please|just|now|first|so|then|and|okay|ok)\s+)*"
+    r"(?:lie|lay|sit|stand|elevate|raise|prop|put|use|take|drink|eat|rest|stop|start|increase|decrease|skip|"
+    r"avoid|call|contact|go|seek|see|get|keep|try|check|monitor|breathe|wait|apply|double|cut|reduce|limit)\b",
+    re.I,
+)
+
+# Start of an interrogative clause: "Is it worse, and when did it start" holds two questions
+_QUESTION_START = re.compile(
+    r"(?:^|[.!?;:,]|\b(?:and|but|also)\b)\s*(?:what|when|where|why|how|which|who|whose|is|are|was|were|"
+    r"do|does|did|have|has|can|could|would|will|should|shall|may|might)\b",
+    re.I,
+)
+
+# Spelled-out numbers ("ninety-one" gives "ninety"). "one" is left out: it is mostly not a number.
+_NUMBER_WORDS = re.compile(
+    r"\b(?:zero|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|"
+    r"seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)\b",
+    re.I,
+)
+_DIGITS = re.compile(r"\d+(?:\.\d+)?")
 
 DISCLOSURE = (
     "I'm an automated assistant, not a person and not a medical professional. "
@@ -168,7 +203,17 @@ def _words(text: str) -> int:
 
 
 def _numbers(text: str) -> set[str]:
-    return set(re.findall(r"\d+(?:\.\d+)?", text))
+    """Numbers in the text, written as digits or spelled out."""
+    return set(_DIGITS.findall(text)) | {w.lower() for w in _NUMBER_WORDS.findall(text)}
+
+
+def _question_count(text: str) -> int:
+    """Questions asked, counting interrogative clauses as well as question marks."""
+    return max(len(_QUESTION_START.findall(text)), text.count("?"))
+
+
+def _reassures(text: str) -> bool:
+    return any(p in text.lower() for p in _REASSURANCE) or bool(_JUDGES_READING.search(text))
 
 
 def _norm(text: str) -> str:
@@ -176,20 +221,26 @@ def _norm(text: str) -> str:
 
 
 def _gives_advice(text: str) -> bool:
-    return contains_medical_advice(text) or bool(_DIRECTIVE.search(text))
+    return contains_medical_advice(text) or bool(_DIRECTIVE.search(text)) or bool(_IMPERATIVE.search(text))
+
+
+def _has_reading(kind: str, text: str) -> bool:
+    """True if the text holds a number that could be a reading for this kind of topic."""
+    if kind == "weight":
+        return any(20 <= float(n) <= 700 for n in _DIGITS.findall(text))
+    return vital_reading(kind, text) is not None
 
 
 def safe_acknowledgment(ack: str, reply: str) -> str:
     """Return the model's acknowledgment if it passes the checks, else a scripted one."""
     ack = (ack or "").strip()
-    lower = ack.lower()
     ok = (
         ack
         and _words(ack) <= _MAX_ACK_WORDS
         and not _gives_advice(ack)
-        and not any(p in lower for p in _REASSURANCE)
+        and not _reassures(ack)
         and _numbers(ack) <= _numbers(reply)          # no numbers the patient did not say
-        and "?" not in ack                            # questions come only through the question path
+        and _question_count(ack) == 0                 # questions come only through the question path
     )
     return ack if ok else random.choice(_ACK_PHRASES)
 
@@ -199,10 +250,10 @@ def question_is_safe(question: str, allowed_numbers: set[str]) -> bool:
     return bool(
         q
         and q.endswith("?")
-        and q.count("?") == 1
+        and _question_count(q) == 1
         and _words(q) <= _MAX_QUESTION_WORDS
         and not _gives_advice(q)
-        and not any(p in q.lower() for p in _REASSURANCE)
+        and not _reassures(q)
         and _numbers(q) <= allowed_numbers
     )
 
@@ -228,6 +279,7 @@ class ConversationalPatientAgent(PatientAgent):
         self._clarified = False
         self._deflected = False
         self._first_reply = ""
+        self._replies: list[str] = []                     # every patient reply, as typed
         self.ended_early = False
 
     # ── session ───────────────────────────────────────────────────────────
@@ -253,6 +305,7 @@ class ConversationalPatientAgent(PatientAgent):
         question, topic_id = self._current
         contact = self.record.care_team_contact
         kind = self._kind_of(topic_id)
+        self._replies.append(patient_input)
 
         # Emergency rules run first and never depend on the model.
         if self._rules_say_emergency(question, patient_input, kind):
@@ -277,6 +330,8 @@ class ConversationalPatientAgent(PatientAgent):
                 return self._end_for_emergency(patient_input, contact)
             if plan.intent == "patient_question" and not self._deflected:
                 self._deflected = True
+                # Keep the message: it can hold symptoms the rules and the summary must see
+                self.responses.append(CheckInResponse(question=VOLUNTEERED_MARKER, answer=patient_input, topic=kind))
                 return f"{deflection_message(contact)}\n\n{question}", False
             if plan.intent == "unclear" and not self._clarified:
                 self._clarified = True
@@ -293,6 +348,9 @@ class ConversationalPatientAgent(PatientAgent):
             self._parent_id = topic_id
 
     def _kind_of(self, topic_id: str) -> str:
+        """Base topic of an id. A follow-up takes its parent's, so numeric checks still apply."""
+        if topic_id == "followup":
+            topic_id = self._parent_id
         return next((t.kind for t in self.topics if t.id == topic_id), "followup")
 
     def _patient_text(self, extra: str = "") -> str:
@@ -322,8 +380,12 @@ class ConversationalPatientAgent(PatientAgent):
         ack = random.choice(_ACK_PHRASES)
         if plan is not None:
             ack = safe_acknowledgment(plan.acknowledgment, reply)
+            if plan.intent == "patient_question":                 # a second medical question on this topic
+                ack = deflection_message(self.record.care_team_contact)
             self._record_volunteered(plan, reply)
-            self._record_covered(plan, reply)
+            urgent = self._record_covered(plan)
+            if urgent:
+                return self._end_for_emergency(urgent, self.record.care_team_contact)
             follow_up = self._valid_follow_up(plan, reply, topic_id)
             if follow_up:
                 self._followups_total += 1
@@ -351,19 +413,33 @@ class ConversationalPatientAgent(PatientAgent):
         if excerpt and _norm(excerpt) in _norm(reply):             # only the patient's exact words
             self.responses.append(CheckInResponse(question=VOLUNTEERED_MARKER, answer=excerpt, topic="volunteered"))
 
-    def _record_covered(self, plan: TurnAnalysis, reply: str) -> None:
-        """Skip topics the patient already answered, but only on verified evidence from their own words."""
-        said = self._patient_text(reply)
+    def _record_covered(self, plan: TurnAnalysis) -> str:
+        """Skip topics the patient already answered, but only on verified evidence from their own words.
+
+        The whole reply holding the quote is stored under the topic. Returns that reply if it needs the
+        emergency notice, otherwise "".
+        """
         for c in plan.covered:
             topic = next((t for t in self.remaining if t.id == c.topic_id), None)
-            ev = (c.evidence or "").strip()
-            if not topic or not ev or _norm(ev) not in said:
+            if not topic or topic.kind == "doctor":                  # doctor questions are always asked
                 continue
-            if topic.numeric and not re.search(r"\d", ev):
+            source = self._reply_quoting(c.evidence)
+            if not source or (topic.numeric and not _has_reading(topic.kind, c.evidence)):
                 continue
             self.remaining.remove(topic)
             self.covered_ids.add(topic.id)
-            self.responses.append(CheckInResponse(question=topic.canonical, answer=ev, topic=topic.kind))
+            self.responses.append(CheckInResponse(question=topic.canonical, answer=source, topic=topic.kind))
+            if self._rules_say_emergency(topic.canonical, source, topic.kind):
+                return source
+        return ""
+
+    def _reply_quoting(self, evidence: str) -> str:
+        """The latest patient reply that contains the quote as whole words, or "" if none does."""
+        quote = _norm(evidence or "")
+        if len(re.findall(r"\w+", quote)) < 2 and len(quote) < 8:  # too short to mean anything ("e", "1")
+            return ""
+        pattern = re.compile(rf"(?<!\w){re.escape(quote)}(?!\w|\.\d)")
+        return next((r for r in reversed(self._replies) if pattern.search(_norm(r))), "")
 
     def _valid_follow_up(self, plan: TurnAnalysis, reply: str, topic_id: str) -> str:
         q = (plan.follow_up_question or "").strip()

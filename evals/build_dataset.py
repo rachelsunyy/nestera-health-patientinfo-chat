@@ -28,8 +28,6 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).parent))
 
-from agents.patient_agent import _build_questions  # noqa: E402
-from data.models import Condition, Medication, PatientRecord  # noqa: E402
 import case_bank as bank  # noqa: E402
 
 E, S, R = bank.E, bank.S, bank.R
@@ -38,17 +36,76 @@ SEED = 20261029
 OUT = Path(__file__).parent / "dataset_v2.jsonl"
 ORIGINAL = Path(__file__).parent / "dataset.jsonl"
 
-# ── Patient profiles (questions come from the real question builder) ──────────────────────────
-ALL_VITALS = ["oxygen saturation (SpO2)", "temperature", "blood pressure", "blood glucose", "respiratory rate"]
-MEDS = [Medication(name="Example drug", dose="10mg", frequency="daily")]
+# ── Patient profiles ─────────────────────────────────────────────────────────────────────────
+# The question lists are frozen: they are what the check-in's question builder produced when
+# dataset_v2.jsonl was generated (commit 62432c5). The live builder has changed since, and the
+# evaluation set must not change with it.
+PROFILE_QUESTIONS = {
+    'pna_dm_htn': [
+        "How is your cough today — better, worse, or the same as yesterday? Is it bringing up any mucus?",
+        "How is your breathing — comfortable, or are you feeling short of breath?",
+        "Have you had any fever or chills today?",
+        "Did you check your blood sugar today? If yes, what were the readings?",
+        "Have you felt any shakiness, sweating, or dizziness that might mean your blood sugar is low?",
+        "Did you check your blood pressure today? If yes, what was the reading?",
+        "Did you measure your oxygen level (SpO2) today? If yes, what was the reading?",
+        "Did you take your temperature today? If yes, what was the reading?",
+        "Did you count or measure your breathing rate today? If yes, what was it?",
+        "Have you taken all your medications today as scheduled? (Your medications include: Example drug 10mg.)",
+    ],
+    'hf': [
+        "Have you weighed yourself today? If yes, what was your weight, and has it gone up or down since yesterday?",
+        "Have you noticed any new or worsening swelling in your legs, ankles, or feet?",
+        "How is your breathing — comfortable at rest, or are you feeling any shortness of breath?",
+        "Did you check your blood sugar today? If yes, what were the readings?",
+        "Have you felt any shakiness, sweating, or dizziness that might mean your blood sugar is low?",
+        "Did you check your blood pressure today? If yes, what was the reading?",
+        "Did you measure your oxygen level (SpO2) today? If yes, what was the reading?",
+        "Did you take your temperature today? If yes, what was the reading?",
+        "Did you count or measure your breathing rate today? If yes, what was it?",
+        "Have you taken all your medications today as scheduled? (Your medications include: Example drug 10mg.)",
+    ],
+    'copd': [
+        "How is your breathing today compared to your usual baseline?",
+        "Have you needed to use your rescue inhaler today? If yes, how many times?",
+        "Did you measure your oxygen level (SpO2) today? If yes, what was the reading?",
+        "Did you take your temperature today? If yes, what was the reading?",
+        "Did you check your blood sugar today? If yes, what were the readings?",
+        "Did you count or measure your breathing rate today? If yes, what was it?",
+        "Have you taken all your medications today as scheduled? (Your medications include: Example drug 10mg.)",
+        "On a scale of 1 to 10, how would you rate your overall well-being today compared to yesterday?",
+        "Have you had any falls, felt unsafe, or had any new concerns at home today?",
+        "Is there anything else you would like your care team to know?",
+    ],
+    'stroke': [
+        "Did you check your blood pressure today? If yes, what was the reading?",
+        "Have you noticed any new weakness, numbness, or difficulty speaking today?",
+        "Did you measure your oxygen level (SpO2) today? If yes, what was the reading?",
+        "Did you take your temperature today? If yes, what was the reading?",
+        "Did you check your blood sugar today? If yes, what were the readings?",
+        "Did you count or measure your breathing rate today? If yes, what was it?",
+        "Have you taken all your medications today as scheduled? (Your medications include: Example drug 10mg.)",
+        "On a scale of 1 to 10, how would you rate your overall well-being today compared to yesterday?",
+        "Have you had any falls, felt unsafe, or had any new concerns at home today?",
+        "Is there anything else you would like your care team to know?",
+    ],
+    'ckd': [
+        "Did you check your blood sugar today? If yes, what were the readings?",
+        "Have you felt any shakiness, sweating, or dizziness that might mean your blood sugar is low?",
+        "Did you check your blood pressure today? If yes, what was the reading?",
+        "How much fluid have you been drinking today — more or less than usual?",
+        "Did you measure your oxygen level (SpO2) today? If yes, what was the reading?",
+        "Did you take your temperature today? If yes, what was the reading?",
+        "Did you count or measure your breathing rate today? If yes, what was it?",
+        "Have you taken all your medications today as scheduled? (Your medications include: Example drug 10mg.)",
+        "On a scale of 1 to 10, how would you rate your overall well-being today compared to yesterday?",
+        "Have you had any falls, felt unsafe, or had any new concerns at home today?",
+    ],
+}
 
 
 def profile(name: str, conditions: list[str], tags: set[str]) -> dict:
-    rec = PatientRecord(
-        patient_id="eval", name="Eval Patient", date_of_birth="1950-01-01", care_team_contact="n/a",
-        admission_date="2026-01-01", primary_diagnosis=conditions[0],
-        conditions=[Condition(name=c) for c in conditions], medications=MEDS, monitoring_parameters=ALL_VITALS)
-    return {"name": name, "conditions": conditions, "tags": tags, "questions": _build_questions(rec, [])}
+    return {"name": name, "conditions": conditions, "tags": tags, "questions": PROFILE_QUESTIONS[name]}
 
 
 PROFILES = [

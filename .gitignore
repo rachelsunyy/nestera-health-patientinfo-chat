@@ -8,6 +8,10 @@ venv/
 # Environment / secrets
 .env
 *.env
+.streamlit/secrets.toml
+*-key.json
+service-account*.json
+credentials*.json
 
 # Local patient data (never commit real patient data)
 patient_data/

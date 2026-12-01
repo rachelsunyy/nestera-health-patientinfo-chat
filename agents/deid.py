@@ -19,21 +19,33 @@ _MONTHS = (
     "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|"
     "sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
 )
+# After a number, "may" is usually the verb ("88 may be fine"), so it only counts as a month before a year.
+_MONTHS_AFTER_DAY = _MONTHS.replace("may|", "may(?=,?\\s+\\d{4})|")
+_DAY = r"(?:0?[1-9]|[12]\d|3[01])"
+# A capitalised name, including O'Brien, McDonald and accented names such as José García.
+_NAME = r"(?=[A-ZÀ-ÖØ-Þ])[^\W\d_][\w'’-]*"
+_NAME_PAIR = rf"{_NAME}(?:\s+{_NAME})?"
+# Street-name words cannot be common little words, so "sugar was 45 by the way" is not an address.
+_STREET_WORD = r"(?!(?:by|the|a|an|and|or|in|on|at|to|of|for|my|is|was|it|this|that)\b)[a-z][\w.]*"
 
 # Order matters: more specific patterns first.
 _PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"), "[EMAIL]"),
     (re.compile(r"https?://\S+|www\.\S+", re.I), "[URL]"),
     (re.compile(r"\b\d{3}-\d{2}-\d{4}\b"), "[ID]"),                                           # SSN
-    (re.compile(r"(?<!\d)(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}(?!\d)"), "[PHONE]"),
+    (re.compile(r"(?<!\d)(?:\+?1[\s.-]?)?(?:\(\d{3}\)\s*|\d{3}[\s.-])\d{3}[\s.-]?\d{4}(?!\d)"), "[PHONE]"),
+    (re.compile(r"(?<![\d/-])[2-9]\d{2}-\d{4}(?![\d/-])"), "[PHONE]"),                        # 555-1234
+    (re.compile(r"\b(?:mrn|medical record(?: number| no\.?)?|record number|patient id|member id)\s*[:#]?\s*"
+                r"[a-z]*\d[\w-]{2,}", re.I), "[ID]"),                                           # MRN: A1234567
+    (re.compile(r"\b\d{4}-\d{1,2}-\d{1,2}\b"), "[DATE]"),                                     # 1948-03-14
     (re.compile(r"\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b"), "[DATE]"),                           # 3/14/1948
-    (re.compile(rf"\b(?:{_MONTHS})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s+\d{{4}})?\b", re.I), "[DATE]"),
-    (re.compile(rf"\b\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:{_MONTHS})\.?(?:,?\s+\d{{4}})?\b", re.I), "[DATE]"),
-    (re.compile(r"\b\d{1,6}\s+(?:[A-Z][\w.]*\s+){1,3}(?:street|st|avenue|ave|road|rd|boulevard|blvd|drive|dr|lane|ln|court|ct|way|place|pl)\b\.?", re.I), "[ADDRESS]"),
-    (re.compile(r"\b\d{5}(?:-\d{4})?\b"), "[ZIP]"),
+    (re.compile(rf"\b(?:{_MONTHS})\.?\s+{_DAY}(?:st|nd|rd|th)?(?:,?\s+\d{{4}})?\b", re.I), "[DATE]"),
+    (re.compile(rf"\b{_DAY}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:{_MONTHS_AFTER_DAY})\.?(?:,?\s+\d{{4}})?\b", re.I), "[DATE]"),
+    (re.compile(rf"\b\d{{1,6}}\s+(?:{_STREET_WORD}\s+){{1,3}}(?:street|st|avenue|ave|road|rd|boulevard|blvd|drive|dr|lane|ln|court|ct|way|place|pl)\b\.?", re.I), "[ADDRESS]"),
+    (re.compile(r"\b\d{5}(?:-\d{4})?\b(?!\s*(?:steps|mg|mcg|ml|units?|calories|cal|feet|ft|lbs?|pounds|kg|iu|mmhg|mg/dl))", re.I), "[ZIP]"),
     (re.compile(r"\b\d{7,}\b"), "[ID]"),                                                      # MRN-style numbers
-    (re.compile(r"\b(?i:dr|doctor|nurse|mr|mrs|ms|miss)\.?\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?"), "[NAME]"),
-    (re.compile(r"\b(?i:my name is|i am called)\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?"), "[NAME]"),
+    (re.compile(rf"\b(?i:dr|doctor|nurse|mr|mrs|ms|miss)\.?\s+{_NAME_PAIR}"), "[NAME]"),
+    (re.compile(rf"\b(?i:my name is|i am called)\s+{_NAME_PAIR}"), "[NAME]"),
 ]
 
 
@@ -42,7 +54,7 @@ def make_scrubber(known_names: Iterable[str] = ()) -> Callable[[str], str]:
     tokens: set[str] = set()
     for name in known_names:
         for part in re.split(r"\s+", (name or "").strip()):
-            if len(part) >= 3:
+            if len(part) >= 2:       # short names such as "Li" too
                 tokens.add(part)
     name_re = (
         re.compile(r"\b(?:" + "|".join(re.escape(t) for t in sorted(tokens, key=len, reverse=True)) + r")\b", re.I)
