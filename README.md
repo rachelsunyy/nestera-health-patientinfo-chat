@@ -23,7 +23,9 @@ As soon as the patient finishes, a clinical note is automatically generated from
 
 ## Running the Demo
 
-### Prerequisites
+To run the app on your own computer, nothing below is needed except Python: skip to [Run locally](#run-locally).
+
+### Prerequisites (Cloud Run only)
 - Access to the `nestera-health` Google Cloud project
 - [Google Cloud SDK](https://cloud.google.com/sdk/docs/install) installed
 
@@ -67,14 +69,18 @@ Then open http://localhost:8082/patient and http://localhost:8082/clinician. In 
 
 ### Run locally
 
+You need Python 3.10 or newer (the container uses 3.12, and the tests also pass on 3.14). Check with `python3 --version`. The `python3` that ships with macOS is 3.9, which is too old: install a current Python from [python.org](https://www.python.org/downloads/) or Homebrew (`brew install python`) first. No API key or cloud account is needed; AI assist stays off unless you turn it on.
+
 ```bash
+git clone https://github.com/rachelsunyy/nestera-health-patientinfo-chat.git
+cd nestera-health-patientinfo-chat
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 streamlit run streamlit_app.py
 ```
 
-Then open http://localhost:8501. The landing page offers two experiences, each at its own URL. Each one starts with a placeholder sign-in: username `patient` or `clinician`, password `nestera` (change them with `DEMO_PATIENT_USERNAME`, `DEMO_PATIENT_PASSWORD`, `DEMO_CLINICIAN_USERNAME` and `DEMO_CLINICIAN_PASSWORD`). It is not authentication; see Important Notes.
+Then open http://localhost:8501. The landing page offers two experiences, each at its own URL. Each one has a placeholder sign-in (the patient page asks the patient to pick their name first, then to sign in): username `patient` or `clinician`, password `nestera` (change them with `DEMO_PATIENT_USERNAME`, `DEMO_PATIENT_PASSWORD`, `DEMO_CLINICIAN_USERNAME` and `DEMO_CLINICIAN_PASSWORD`). It is not authentication; see Important Notes.
 
 - http://localhost:8501/patient is the patient check-in. It shows only what a patient sees. Add `?patient=<id>` to skip the name picker, as in `/patient?patient=patient_001`.
 - http://localhost:8501/clinician is the clinician dashboard: today's roster, then each patient's summary, trends and added questions. `?patient=<id>` opens that patient directly.
@@ -257,7 +263,7 @@ There is no "HIPAA-approved model". What matters is the **agreement and service*
 ├── views/
 │   ├── landing.py            # / : choose the patient or the clinician experience
 │   ├── auth.py               # Placeholder sign-in card in front of /patient and /clinician (not secure)
-│   ├── patient.py            # /patient : name picker, then the check-in chat
+│   ├── patient.py            # /patient : name picker, sign-in, then the check-in chat
 │   ├── clinician.py          # /clinician : roster, then one patient's summary, trends and questions
 │   ├── registration.py       # Reads an uploaded patient record JSON: new, existing, or why it was rejected
 │   └── shared.py             # Database connection and patient names shared by the pages
