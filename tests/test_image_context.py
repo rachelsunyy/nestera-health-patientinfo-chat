@@ -15,12 +15,18 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 DOCKERIGNORE = ROOT / ".dockerignore"
 GCLOUDIGNORE = ROOT / ".gcloudignore"
+GITIGNORE = ROOT / ".gitignore"
+DOCKERFILE = ROOT / "Dockerfile"
 
+# Streamlit secrets and Google service-account keys, by the names people usually give them
+KEY_FILES = [".streamlit/secrets.toml", "nestera-health-1a2b3c-key.json", "keys/run-key.json",
+             "service-account.json", "a/service-account-prod.json", "credentials.json", "a/b/credentials-dev.json"]
 MUST_EXCLUDE = [
     ".env",
     ".env.local",
     "prod.env",
     "agents/sub.env",
+    *KEY_FILES,
     "patient_data/x/record.json",
     "external_data/a.csv",
     ".git/config",
@@ -36,7 +42,7 @@ MUST_INCLUDE = [
     ".streamlit/config.toml",
     "requirements.lock",
 ]
-SECRETS = [".env", ".env.local", "prod.env", "agents/sub.env", "a/b/.env", "a/b/.env.prod", "a/b/x.env"]
+SECRETS = [".env", ".env.local", "prod.env", "agents/sub.env", "a/b/.env", "a/b/.env.prod", "a/b/x.env", *KEY_FILES]
 UNSUPPORTED = ("[", "\\")
 RELATIVE_PATH = re.compile(r"[\w.-]+(?:/[\w.-]+)+")
 
@@ -216,6 +222,20 @@ def secret_section(path: Path) -> set[str]:
 
 def test_secret_sections_list_the_same_patterns():
     assert secret_section(DOCKERIGNORE) == secret_section(GCLOUDIGNORE)
+
+
+def test_gitignore_keeps_key_files_out_of_the_repository():
+    rules = parse(GITIGNORE.read_text(), "gitignore")
+    assert [p for p in KEY_FILES if not is_excluded(p, rules)] == []
+    assert not is_excluded(".streamlit/config.toml", rules)
+
+
+def test_the_container_clock_is_on_chicago_time():
+    """date.today() decides which check-ins are today's. TZ only works if the image has the zone files."""
+    text = DOCKERFILE.read_text()
+    assert re.search(r"apt-get install\b[^\n]*\btzdata\b", text)
+    assert re.search(r"^\s*(ENV\s+)?TZ=America/Chicago\b", text, re.M)
+    assert text.index("tzdata") < text.index("CMD")
 
 
 def test_guard_reports_a_leak_when_the_env_patterns_are_removed():

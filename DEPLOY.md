@@ -165,6 +165,9 @@ Why each flag is there:
 - `--memory=1Gi` and `--cpu=1`. Enough for Streamlit and pandas with a handful of users. Raise memory if the logs show the instance was out of memory.
 - `--set-env-vars=GCS_BUCKET=...`. The only setting the app needs. It switches storage from local files to the bucket.
 
+The image runs the Streamlit app only.
+The REST API in `app.py` is not served by this deployment.
+
 Leave every AI setting unset.
 AI assist stays off in the cloud demo.
 The Anthropic API key must never be baked into the image or passed as a plain environment variable, because anyone who can view the service can read those.
@@ -219,7 +222,7 @@ cd nestera-health-patientinfo-chat
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
 export GOOGLE_CLOUD_PROJECT=$PROJECT
-TZ=UTC python scripts/seed_demo.py --gcs-bucket $BUCKET --reset
+TZ=America/Chicago python scripts/seed_demo.py --gcs-bucket $BUCKET --reset
 ```
 
 The script uses your own Google login.
@@ -228,10 +231,11 @@ If it reports missing credentials, run `gcloud auth application-default login` a
 The demo dates are relative to the day you seed.
 Seed again on demo day, shortly before the demo.
 
-`TZ=UTC` matters.
-Cloud Run runs in UTC, and the app decides what "today" is from its own clock.
+`TZ=America/Chicago` matters.
+The app decides what "today" is from its own clock, and the image sets that clock to `America/Chicago` (see `Dockerfile`).
 Seeding with the same clock keeps today's check-ins on today.
-Check-in times on screen are UTC as well.
+Check-in times on screen are Chicago time as well.
+To use another zone, add `TZ=<zone>` to `--set-env-vars` when you deploy and seed with the same `TZ`.
 
 ## Verify after deploy
 
