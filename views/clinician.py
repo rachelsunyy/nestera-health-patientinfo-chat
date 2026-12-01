@@ -153,8 +153,17 @@ def roster_list() -> None:
     if not names:
         st.info("No patients are registered yet. Register one below.")
         return
-    rows = sorted((roster_row(pid, name, today) for pid, name in names.items()),
-                  key=lambda r: (r["rank"], r["name"]))
+    rows, failed = [], []
+    for pid, name in names.items():
+        try:
+            rows.append(roster_row(pid, name, today))
+        except Exception:
+            # One unreadable patient must not hide everyone else
+            log.exception("Could not load the roster row for %s", pid)
+            failed.append(name)
+    if failed:
+        st.warning(f"Could not load {', '.join(failed)}. Click Refresh to try again.")
+    rows.sort(key=lambda r: (r["rank"], r["name"]))
     n_done = sum(r["done"] for r in rows)
     n_attn = sum(r["attention"] for r in rows)
     ui_theme.kpi_row([
@@ -254,11 +263,16 @@ def show_patient(selected_id: str) -> None:
             )
 
     with tab_questions:
-        st.subheader(f"Add questions for {record.name}'s next check-in")
+        st.subheader(f"Add questions for {record.name}'s check-ins today")
         st.caption(
             "These questions will appear first in the chatbot, "
-            "before the standard personalized questions."
+            "before the standard personalized questions. They are asked only at check-ins started today."
         )
+        if todays:
+            st.info(
+                f"{record.name} has already completed a check-in today. "
+                "New questions will be asked at their next check-in today."
+            )
         existing_qs = db.get_doctor_questions(selected_id, today)
         if existing_qs:
             st.markdown("**Already added for today:**")
@@ -280,12 +294,16 @@ def show_patient(selected_id: str) -> None:
             if not questions:
                 st.error("Please enter at least one question.")
             else:
-                db.save_doctor_questions(DoctorQuestions(
+                added = db.add_doctor_questions(DoctorQuestions(
                     patient_id=selected_id,
+                    date=today,
                     questions=questions,
                     added_by=added_by or "Clinician",
                 ))
-                st.success(f"✅ {len(questions)} question(s) saved for {record.name}.")
+                if added:
+                    st.success(f"✅ {len(added)} question(s) saved for {record.name}.")
+                else:
+                    st.info("Those questions are already on today's list.")
 
 
 db = get_db()

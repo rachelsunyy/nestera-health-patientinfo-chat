@@ -1,5 +1,7 @@
 """Each URL shows one role: / offers both, /patient only the check-in, /clinician only the dashboard."""
 
+from datetime import date
+
 from agents.patient_agent import PatientAgent
 from agents.summary_agent import SummaryAgent
 from database.patient_db import MockPatientDatabase
@@ -213,3 +215,93 @@ def test_a_failed_save_shows_a_plain_message(db, open_page, monkeypatch, caplog)
     assert at.error[0].value == "The patient record could not be saved. Please try again in a moment."
     assert SECRET not in screen_text(at)
     assert_logged(caplog, "views.clinician")
+
+
+# ── Unregistered ids, questions added twice, failed saves ──────────────────
+
+def test_a_folder_left_by_an_unknown_id_neither_breaks_the_roster_nor_shows_in_the_picker(db, open_page, tmp_path):
+    # Older versions created this folder whenever anything looked up a mistyped id
+    (tmp_path / "patient_999" / "checkins").mkdir(parents=True)
+    at = open_page("clinician")
+    assert "Patients 3" in kpis(at)
+    assert sorted(b.key for b in at.button if b.label == "Open") == ["open_patient_001", "open_patient_002", "open_patient_003"]
+    assert "patient_999" not in open_page("patient").selectbox[0].options
+
+
+def test_the_roster_skips_a_patient_whose_data_cannot_load(db, open_page, monkeypatch, caplog):
+    real = MockPatientDatabase.get_checkins_for_date
+
+    def fails_for_robert(self, pid, for_date):
+        if pid == "patient_002":
+            raise RuntimeError(SECRET)
+        return real(self, pid, for_date)
+
+    monkeypatch.setattr(MockPatientDatabase, "get_checkins_for_date", fails_for_robert)
+    at = open_page("clinician")
+    assert at.warning[0].value == "Could not load Robert Johnson. Click Refresh to try again."
+    assert sorted(b.key for b in at.button if b.label == "Open") == ["open_patient_001", "open_patient_003"]
+    assert SECRET not in screen_text(at)
+    assert_logged(caplog, "views.clinician")
+
+
+def save_questions(at, name: str, text: str) -> None:
+    at.text_input[0].input(name)
+    at.text_area[0].input(text)
+    next(b for b in at.button if b.label == "Save questions").click().run()
+
+
+def test_saving_questions_again_adds_to_todays_list(db, open_page):
+    at = open_page("clinician", patient="patient_001")
+    save_questions(at, "Dr. A", "Any new swelling?\nAny fever?")
+    save_questions(at, "Dr. B", "Any fever?\nDid you weigh yourself?")
+    assert at.success[0].value.endswith("1 question(s) saved for Margaret Chen.")
+    save_questions(at, "Dr. C", "Any new swelling?")
+    assert at.info[-1].value == "Those questions are already on today's list."
+
+    saved = db.load_doctor_questions("patient_001", date.today().isoformat())
+    assert saved.questions == ["Any new swelling?", "Any fever?", "Did you weigh yourself?"]
+    assert saved.added_by == "Dr. A, Dr. B"
+
+
+def test_questions_tab_says_new_questions_wait_for_another_check_in_today(db, open_page):
+    note = "Margaret Chen has already completed a check-in today. New questions will be asked at their next check-in today."
+    at = open_page("clinician", patient="patient_001")
+    assert note not in screen_text(at)
+    finish_check_in(db, "patient_001")
+    at.button(key="refresh_patient").click().run()
+    assert note in [i.value for i in at.info]
+    text = screen_text(at).lower()
+    assert "tomorrow" not in text and "next day" not in text
+
+
+def test_a_failed_save_on_the_last_answer_keeps_the_chat_for_a_retry(db, open_page, monkeypatch, caplog):
+    at = open_page("patient", patient="patient_002")
+    real = MockPatientDatabase.save_checkin
+    failures = []
+
+    def fails_once(self, checkin):
+        if not failures:
+            failures.append(checkin)
+            raise OSError(SECRET)
+        return real(self, checkin)
+
+    monkeypatch.setattr(MockPatientDatabase, "save_checkin", fails_once)
+    total = at.session_state["checkin"].agent.progress[1]
+    for i in range(total - 1):
+        at.chat_input[0].set_value(f"answer {i}").run()
+    at.chat_input[0].set_value("last answer").run()
+
+    assert not at.exception
+    assert at.error[0].value == "Your answers couldn't be saved — please send your last answer again."
+    assert SECRET not in screen_text(at)
+    assert_logged(caplog, "views.patient")
+    session = at.session_state["checkin"]
+    assert not session.done and session.messages[-1]["role"] == "assistant"
+    assert "last answer" not in [m["content"] for m in session.messages]
+    assert db.get_recent_checkins("patient_002") == []
+
+    at.chat_input[0].set_value("last answer").run()
+    assert not at.exception and not at.error
+    assert any("Check-in complete!" in s.value for s in at.success)
+    [saved] = db.get_recent_checkins("patient_002")
+    assert [r.answer for r in saved.responses] == [f"answer {i}" for i in range(total - 1)] + ["last answer"]

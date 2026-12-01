@@ -13,6 +13,7 @@ from pathlib import Path
 
 from rich.console import Console
 from rich.markdown import Markdown
+from rich.markup import escape
 from rich.panel import Panel
 from rich.prompt import Prompt
 
@@ -43,16 +44,20 @@ def cmd_list_patients(_):
 
 
 def cmd_add_questions(args):
-    from datetime import date
     dq = DoctorQuestions(
         patient_id=args.patient,
         questions=args.questions,
         added_by=args.added_by or "CLI",
     )
-    db.save_doctor_questions(dq)
-    console.print(f"[green]{len(args.questions)} question(s) saved for {args.patient} on {dq.date}[/green]")
-    for q in args.questions:
+    try:
+        added = db.add_doctor_questions(dq)
+    except FileNotFoundError as e:
+        console.print(f"[red]{e}[/red]"); sys.exit(1)
+    console.print(f"[green]{len(added)} question(s) added for {args.patient} on {dq.date}[/green]")
+    for q in added:
         console.print(f"  → {q}")
+    if len(added) < len(set(args.questions)):
+        console.print("[dim]Questions already on that day's list were skipped.[/dim]")
 
 
 def cmd_checkin(args):
@@ -77,7 +82,12 @@ def cmd_checkin(args):
         patient_input = Prompt.ask("[bold green]You[/bold green]").strip()
         if not patient_input:
             continue
-        reply, done = agent.respond(patient_input)
+        try:
+            reply, done = agent.respond(patient_input)
+        except Exception as e:
+            console.print(f"\n[red]Your answers couldn't be saved — please send your last answer again.[/red] "
+                          f"[dim]({escape(f'{type(e).__name__}: {e}')})[/dim]\n")
+            continue
         console.print(f"\n[bold cyan]Agent:[/bold cyan] {reply}\n")
         if done:
             console.print("[dim]Check-in saved.[/dim]")
