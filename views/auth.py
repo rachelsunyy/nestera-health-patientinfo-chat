@@ -9,6 +9,7 @@ the organization's identity provider, or Identity-Aware Proxy in front of Cloud 
 from __future__ import annotations
 
 import hmac
+from typing import Callable
 
 import streamlit as st
 
@@ -20,7 +21,7 @@ _TITLES = {
     "clinician": ("Clinician sign-in", "Sign in to see today's check-ins for your patients."),
 }
 # Per-role state cleared at sign-out, so the next person starts fresh
-_ROLE_STATE = {"patient": ("checkin",), "clinician": ("clinician_patient_id",)}
+_ROLE_STATE = {"patient": ("checkin", "patient_choice"), "clinician": ("clinician_patient_id",)}
 
 
 def _flag(role: str) -> str:
@@ -37,12 +38,17 @@ def credentials_match(role: str, username: str, password: str) -> bool:
             and hmac.compare_digest(password, expected_password))
 
 
-def require_sign_in(role: str) -> None:
-    """Show the sign-in card and stop the page until the demo account for `role` signs in."""
+def require_sign_in(role: str, subtitle: str | None = None,
+                    back: tuple[str, Callable[[], None]] | None = None) -> None:
+    """Show the sign-in card and stop the page until the demo account for `role` signs in.
+
+    `subtitle` replaces the line under the title. `back` is (label, callback) for a button that
+    replaces the "Back to start" link, such as returning a patient to the name picker.
+    """
     if is_signed_in(role):
         return
-    title, subtitle = _TITLES[role]
-    ui_theme.hero(title, subtitle)
+    title, default_subtitle = _TITLES[role]
+    ui_theme.hero(title, subtitle or default_subtitle)
     username, password = config.DEMO_ACCOUNTS[role]
     with st.container(key="sign_in_card", border=True):
         with st.form(f"sign_in_{role}", border=False):
@@ -58,7 +64,11 @@ def require_sign_in(role: str) -> None:
         st.caption(f"Demo account: username **{username}**, password **{password}**. "
                    "This placeholder sign-in is for the prototype only and is not secure.")
     with st.container(horizontal=True, horizontal_alignment="center"):
-        st.page_link("views/landing.py", label="Back to start", icon=":material/arrow_back:")
+        if back:
+            label, on_click = back
+            st.button(label, icon=":material/arrow_back:", type="tertiary", key=f"sign_in_back_{role}", on_click=on_click)
+        else:
+            st.page_link("views/landing.py", label="Back to start", icon=":material/arrow_back:")
     st.stop()
 
 
