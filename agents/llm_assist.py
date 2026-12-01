@@ -139,6 +139,7 @@ class AIOutcome:
     overview: str = ""
     review: str = ""
     models: list[str] = field(default_factory=list)
+    failed: list[str] = field(default_factory=list)   # tiers that errored or refused, e.g. "triage: AuthenticationError"
 
 
 def _provider() -> str:
@@ -350,8 +351,9 @@ class AIAssist:
                 if _RANK[severity] > _RANK[out.action]:
                     out.action = severity
             out.models.append(config.AI_MODEL_TRIAGE)
-        except Exception:
+        except Exception as e:
             log.warning("AI triage failed; continuing with rules only", exc_info=True)
+            out.failed.append(f"triage: {type(e).__name__}")
 
         raised = _RANK[out.action] > _RANK[rule_action]
         if out.action == ESCALATE or raised:
@@ -362,15 +364,17 @@ class AIAssist:
                 parts = [rv.rationale] + [f"Possible missed concern: {c}" for c in rv.missed_concerns]
                 out.review = "\n\n".join(parts)
                 out.models.append(config.AI_MODEL_REVIEW)
-            except Exception:
+            except Exception as e:
                 log.warning("AI review failed; continuing without it", exc_info=True)
+                out.failed.append(f"review: {type(e).__name__}")
 
         if with_overview:
             try:
                 out.overview = self.overview(conditions, responses, all_flags)
                 out.models.append(config.AI_MODEL_SUMMARY)
-            except Exception:
+            except Exception as e:
                 log.warning("AI overview failed; continuing without it", exc_info=True)
+                out.failed.append(f"overview: {type(e).__name__}")
 
         self._scrub, self._patient = _identity, ""
         return out

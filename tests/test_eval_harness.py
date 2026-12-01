@@ -114,3 +114,24 @@ def test_report_by_category_counts_under_and_over():
              {"id": "b", "category": "x", "expected_action": "Routine review"}]
     table = render_by_category(cases, ["Routine review", "Schedule visit"])
     assert "| x | 2 | 0% | 1 | 1 |" in table
+
+
+def test_failed_ai_calls_are_flagged_not_reported_as_results():
+    import pytest
+    from evals.run_eval import ai_failure_note
+    assert ai_failure_note(3, []) == ""
+    note = ai_failure_note(3, ["triage: RateLimitError", "review: RateLimitError"])
+    assert "1 of 3 triage calls and 1 review calls failed" in note and "RateLimitError x2" in note
+    with pytest.raises(SystemExit, match="All 3 triage calls failed"):
+        ai_failure_note(3, ["triage: AuthenticationError"] * 3)
+
+
+def test_a_run_where_every_ai_call_fails_writes_no_report(tmp_path, monkeypatch):
+    import pytest
+    from evals import run_eval
+    out = tmp_path / "report.md"
+    monkeypatch.setattr(run_eval, "AIAssist", lambda: AIAssist(fake_client(fail={"triage", "review"})))
+    monkeypatch.setattr("sys.argv", ["run_eval.py", "--ai", "--out", str(out)])
+    with pytest.raises(SystemExit, match="triage calls failed"):
+        run_eval.main()
+    assert not out.exists()

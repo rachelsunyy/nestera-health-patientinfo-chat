@@ -149,3 +149,13 @@ def test_out_of_range_triage_index_is_ignored(db):
     finished_checkin(db)
     summary = SummaryAgent("patient_001", db, AIAssist(client)).generate()
     assert summary.recommended_action == "Routine review"
+
+
+def test_failed_tiers_are_listed_in_the_outcome():
+    from data.models import CheckInResponse
+    ai = AIAssist(fake_client(fail={"triage"}, review=ReviewResult(recommended_action="Escalate", rationale="ok",
+                                                                    missed_concerns=[])))
+    out = ai.assist(["Pneumonia"], [CheckInResponse(question="How are you?", answer="Chest pain")],
+                    ["rule flag"], "Escalate", with_overview=False)
+    assert out.failed == ["triage: RuntimeError"]          # review still ran, so only triage is listed
+    assert out.action == "Escalate" and config.AI_MODEL_REVIEW in out.models
