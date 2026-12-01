@@ -35,6 +35,7 @@ def test_phi_mode_requires_a_confirmed_baa(enabled, monkeypatch):
     monkeypatch.setattr(config, "AI_BAA_CONFIRMED", False)
     assert build_client() is None
     monkeypatch.setattr(config, "AI_BAA_CONFIRMED", True)
+    monkeypatch.setenv("AI_AUDIT_SALT", "test-secret")
     assert build_client() is not None
 
 

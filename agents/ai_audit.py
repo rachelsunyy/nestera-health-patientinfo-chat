@@ -2,12 +2,13 @@
 
 One JSON line per call. Records WHAT happened (when, which model, which tier,
 how long, how many tokens, success or failure, data mode) but never the
-content of the request or the response, and only a one-way hash of the patient
-reference. Lives next to the patient data (git-ignored).
+content of the request or the response, and only a keyed hash (HMAC-SHA256) of the
+patient reference. Lives next to the patient data (git-ignored).
 """
 
 from __future__ import annotations
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -19,10 +20,20 @@ import config
 log = logging.getLogger(__name__)
 
 
+_SYNTHETIC_KEY = "synthetic-demo-audit-key"     # demo data only; phi mode needs AI_AUDIT_SALT
+
+
+def audit_key() -> bytes:
+    """Secret key for patient references. Without it, anyone could hash patient IDs and match them."""
+    salt = os.getenv("AI_AUDIT_SALT", "").strip()
+    if not salt and config.AI_DATA_MODE == "phi":
+        raise config.ConfigError("AI_DATA_MODE=phi requires a secret AI_AUDIT_SALT for the AI audit log")
+    return (salt or _SYNTHETIC_KEY).encode()
+
+
 def patient_ref(patient_id: str) -> str:
     """Stable, non-reversible reference to a patient for log correlation."""
-    salt = os.getenv("AI_AUDIT_SALT", "")
-    return hashlib.sha256(f"{salt}:{patient_id}".encode()).hexdigest()[:16]
+    return hmac.new(audit_key(), patient_id.encode(), hashlib.sha256).hexdigest()[:16]
 
 
 def audit_path() -> Path:
