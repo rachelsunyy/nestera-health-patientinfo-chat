@@ -101,16 +101,24 @@ def test_tia_matches_only_the_whole_word(db):
     assert _STROKE_QUESTION in _build_questions(_sample(db, conditions=tia), [])
 
 
-def test_a_failed_save_keeps_the_answers(db, monkeypatch):
+def test_a_failed_save_keeps_the_answers(db, monkeypatch, tmp_path):
+    import pytest
+    from database import patient_db
     agent = PatientAgent("patient_001", db)
     agent.start_session()
     for _ in range(len(agent.questions) - 1):
         agent.respond("Fine")
-    monkeypatch.setattr(db, "save_checkin", lambda checkin: (_ for _ in ()).throw(OSError("disk full")))
-    import pytest
+    # Fail the first save only. Don't use monkeypatch.undo(): it would also undo the fixture that points
+    # the database at tmp_path, and the retried save would land in the real patient_data folder.
+    real_save, failing = db.save_checkin, [True]
+    def flaky_save(checkin):
+        if failing.pop() if failing else False:
+            raise OSError("disk full")
+        return real_save(checkin)
+    monkeypatch.setattr(db, "save_checkin", flaky_save)
     with pytest.raises(OSError):
         agent.respond("Last answer")
     assert len(agent.responses) == len(agent.questions) - 1      # the last answer was rolled back
-    monkeypatch.undo()
     _, done = agent.respond("Last answer")                        # resending it completes and saves
     assert done and db.get_checkins_for_date("patient_001", date.today().isoformat())
+    assert patient_db.DATA_DIR == tmp_path                        # still writing to the test folder

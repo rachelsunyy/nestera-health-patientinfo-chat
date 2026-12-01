@@ -16,6 +16,14 @@ BASE_DIR = Path(__file__).parent
 DATA_DIR = BASE_DIR / "patient_data"
 DATA_DIR.mkdir(exist_ok=True)
 
+# ── Placeholder sign-in (views/auth.py) ────────────────────────────────────
+# One shared sample account per role, shown on the sign-in page. Not authentication: replace it with
+# real identity and per-user roles before any real patient data. Override with env vars if needed.
+DEMO_ACCOUNTS = {
+    "patient": (os.getenv("DEMO_PATIENT_USERNAME", "patient"), os.getenv("DEMO_PATIENT_PASSWORD", "nestera")),
+    "clinician": (os.getenv("DEMO_CLINICIAN_USERNAME", "clinician"), os.getenv("DEMO_CLINICIAN_PASSWORD", "nestera")),
+}
+
 # ── Safety ─────────────────────────────────────────────────────────────────
 # Phrases that signal the model may be giving medical advice.
 # conversation_agent rejects any model-written patient message containing these.

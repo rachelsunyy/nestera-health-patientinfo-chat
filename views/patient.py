@@ -8,6 +8,7 @@ import streamlit as st
 
 import config
 import ui_theme
+from views import auth
 from agents.conversation_agent import ConversationalPatientAgent
 from agents.patient_agent import PatientAgent
 from agents.summary_agent import SummaryAgent
@@ -62,6 +63,8 @@ db = get_db()
 names = patient_names(db)
 st.set_page_config(page_title="Daily Check-In · Nestera Health")
 ui_theme.brand_header()
+auth.require_sign_in("patient")
+auth.sign_out_bar("patient")
 
 if "checkin" not in st.session_state:
     st.session_state.checkin = None
@@ -78,10 +81,13 @@ if session is None:
     if not names:
         st.info("No patients are registered yet. A doctor or care coordinator must register you first.")
         st.stop()
-    chosen = st.selectbox(
-        "Your name", list(names), index=None, format_func=names.get, placeholder="Choose your name",
-    )
-    if st.button("Start", type="primary", disabled=chosen is None, key="start"):
+    with st.container(key="picker"):
+        chosen = st.selectbox(
+            "Your name", list(names), index=None, format_func=names.get, placeholder="Choose your name",
+        )
+        with st.container(horizontal=True, horizontal_alignment="center"):
+            start = st.button("Start", type="primary", disabled=chosen is None, key="start", icon=":material/arrow_forward:")
+    if start:
         begin(chosen)
         if st.session_state.checkin:
             st.rerun()
@@ -112,12 +118,13 @@ if session.done:
             "✅ **Check-in complete!** Your responses have been saved "
             "and your care team will review them."
         )
-    if st.button("Start a new check-in", type="secondary"):
-        begin(agent.patient_id)
-        if st.session_state.checkin:
-            st.rerun()
-
-st.button("Not you? Start over", type="tertiary", on_click=start_over)
+with st.container(horizontal=True, horizontal_alignment="center"):
+    new_checkin = session.done and st.button("Start a new check-in", type="secondary", icon=":material/refresh:")
+    st.button("Not you? Start over", type="tertiary", on_click=start_over)
+if new_checkin:
+    begin(agent.patient_id)
+    if st.session_state.checkin:
+        st.rerun()
 
 if not session.done:
     if session.notice:

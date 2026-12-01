@@ -22,7 +22,7 @@ def screen_text(at) -> str:
 def test_landing_offers_both_experiences(db, open_page):
     at = open_page()
     links = {link.proto.page: link.proto.label for link in at.get("page_link")}
-    assert links == {"patient": "Start my check-in", "clinician": "Open the dashboard"}
+    assert links == {"patient": "Patient sign-in", "clinician": "Clinician sign-in"}
     assert "I'm a patient" in screen_text(at) and "I'm a clinician" in screen_text(at)
 
 

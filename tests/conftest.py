@@ -39,9 +39,12 @@ def open_page():
     """Open a page through the real router, as a browser visiting its URL would."""
     from streamlit.testing.v1 import AppTest
 
-    def open_(page: str | None = None, **query: str):
+    def open_(page: str | None = None, signed_in: bool = True, **query: str):
         at = AppTest.from_file(str(Path(__file__).parent.parent / "streamlit_app.py"), default_timeout=60)
         at.query_params.update(query)
+        if signed_in:      # the placeholder sign-in (views/auth.py) has its own tests
+            at.session_state["signed_in_patient"] = True
+            at.session_state["signed_in_clinician"] = True
         at.run()
         if page:
             at.switch_page(f"views/{page}.py").run()
