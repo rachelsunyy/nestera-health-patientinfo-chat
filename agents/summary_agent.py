@@ -48,24 +48,99 @@ _CONCERN_PATTERNS = [
     ("bleeding", "Escalate"),
 ]
 
+# Phrases that name an action rather than a symptom: a comma ends their negation scope,
+# so "No fever, fell twice" still flags the fall.
+_VERB_PATTERNS = {"didn't take", "did not take", "forgot", "skipped", "fell", "fallen", "fainted", "passed out",
+                  "can't breathe", "cannot breathe"}
+
+# Everyday phrases that contain a concern word but are not a concern.
+_BENIGN = re.compile(
+    r"\b(?:fell|fall|falls|falling|fallen) asleep\b|\bleaves (?:fall|falling)\b|\bfall(?:ing)? leaves\b"
+    r"|\bskipped (?:breakfast|lunch|dinner|a meal|meals|a nap|my nap)\b"
+)
+
 _ACTION_PRIORITY = {"Routine review": 0, "Schedule visit": 1, "Escalate": 2}
 
 
 _NEGATORS = {
-    "no", "not", "never", "none", "nothing", "without", "denies", "denied",
-    "neither", "nor", "haven't", "havent", "hasn't", "hasnt", "isn't", "isnt",
-    "wasn't", "wasnt", "don't", "dont", "doesn't", "doesnt", "didn't", "didnt",
-    "n't",
+    "no", "not", "never", "none", "nothing", "without", "denies", "denied", "deny",
+    "neither", "nor", "haven't", "havent", "hasn't", "hasnt", "isn't", "isnt", "aren't", "arent",
+    "wasn't", "wasnt", "weren't", "werent", "don't", "dont", "doesn't", "doesnt", "didn't", "didnt",
 }
-_CLAUSE_BREAK = re.compile(r"[,;.!?:\n]|\b(?:but|however|although)\b")
-_NEGATION_WINDOW = 4  # words before the match that can negate it
+# "I can't walk without chest pain" reports chest pain: "without" after one of these is not a denial.
+_INABILITY = {"can't", "cant", "cannot", "couldn't", "couldnt", "unable"}
+# Words that can sit between a negator and the symptom it denies ("haven't had any falls").
+_FILLER = {
+    "i", "i've", "ive", "i'm", "im", "is", "was", "have", "has", "had", "having", "any", "more", "much", "real",
+    "really", "feel", "feeling", "felt", "been", "being", "get", "getting", "got", "gotten", "experienced",
+    "experiencing", "noticed", "noticing", "the", "a", "an", "new", "further", "other", "recent", "signs", "sign",
+    "of", "episodes", "episode", "very", "too", "so", "at", "all", "since", "today", "yesterday", "overnight",
+    "last", "night", "seem", "seems", "seemed", "even", "my", "that",
+}
+# Symptom words that can be listed after one negator: "no chest pain, shortness of breath, or bleeding".
+_LISTED = {
+    "chest", "pain", "pains", "tightness", "pressure", "shortness", "short", "breath", "breathing", "trouble",
+    "bleeding", "blood", "dizziness", "dizzy", "lightheaded", "confusion", "confused", "falls", "fall", "fever",
+    "fevers", "chills", "cough", "coughing", "nausea", "vomiting", "swelling", "swollen", "headache", "headaches",
+    "rash", "diarrhea", "fainting", "fainted", "worse", "worsening", "problems", "issues", "symptoms",
+}
+_CLAUSE_BREAK = re.compile(r"[;.!?:\n]|\b(?:but|however|although|though|except)\b")
+_NEGATION_WINDOW = 4  # filler words allowed between a negator and the phrase
 
 
-def _is_negated(text: str, match_start: int) -> bool:
-    """True if the matched phrase is negated by a nearby word in the same clause."""
+def _is_negated(text: str, match_start: int, allow_list: bool = True) -> bool:
+    """True if the phrase starting at `match_start` is denied, as in "no falls" or "haven't had any falls".
+
+    The negator must come before the phrase with only filler words, or a list of other symptoms joined
+    by commas or "or", in between. Anything else ("Nothing helps the chest pain", "won't stop bleeding",
+    "No appetite and fell") ends the scope, so the phrase still counts.
+    """
     clause = _CLAUSE_BREAK.split(text[:match_start])[-1]
-    words = re.findall(r"[a-z']+", clause)[-_NEGATION_WINDOW:]
-    return any(w in _NEGATORS or w.endswith("n't") for w in words)
+    tokens = re.findall(r"[a-z']+|,", clause)
+    fillers, in_list = 0, False
+    for i in range(len(tokens) - 1, -1, -1):
+        w = tokens[i]
+        if w in _NEGATORS:
+            return not (w == "without" and any(t in _INABILITY for t in tokens[:i]))
+        if w == "," and not allow_list:
+            return False
+        if w in (",", "or", "nor"):
+            in_list = True
+        elif in_list and w in _LISTED:
+            continue
+        elif w in _FILLER and fillers < _NEGATION_WINDOW:
+            fillers += 1
+        else:
+            return False
+    return False
+
+
+# Yes/no questions where a plain "yes" carries the concern the question asks about.
+_YES_CONCERNS = [
+    ("any falls, felt unsafe", "Schedule visit"),
+    ("new weakness, numbness, or difficulty speaking", "Escalate"),
+    ("new or worsening swelling", "Schedule visit"),
+    ("any fever or chills", "Schedule visit"),
+    ("shakiness, sweating, or dizziness", "Schedule visit"),
+]
+_MEDICATION_QUESTION = "have you taken all your medications"
+_YES = re.compile(r"^\W*(?:yes|yeah|yep|yup|ya|i have|i did|i do|i am|i've|definitely|a little|a bit|some|sometimes)\b")
+# A bare "no", or an answer that says a dose was missed. "No problems" is not a missed dose.
+_NO = re.compile(r"^\W*(?:(?:no|nope|nah)\W*$|(?:no\W+)?(?:not all|not yet|i didn't|i did not|i haven't|i have not|"
+                 r"i missed|missed|i forgot|forgot|i skipped|skipped|i ran out|ran out)\b)")
+_TOOK_THEM = re.compile(r"\b(?:took|taken|take) (?:them|all|everything|every|my)\b|\byes\b")
+
+
+def _yes_no_concern(question: str, answer: str) -> str | None:
+    """Severity implied by a bare yes or no to a symptom or medication question, or None."""
+    q, a = question.lower(), answer.lower().replace("\u2019", "'")
+    if _MEDICATION_QUESTION in q:
+        return "Schedule visit" if _NO.match(a) and not _TOOK_THEM.search(a) else None
+    if _YES.match(a):
+        for phrase, severity in _YES_CONCERNS:
+            if phrase in q:
+                return severity
+    return None
 
 
 def _detect_flags(responses: list) -> tuple[list[str], str]:
@@ -86,16 +161,25 @@ def _detect_flags(responses: list) -> tuple[list[str], str]:
             action = "Escalate"
             continue
         answer_lower = r.answer.lower().replace("\u2019", "'")
+        # Blank out benign phrases ("fell asleep") without shifting positions.
+        scan = _BENIGN.sub(lambda m: " " * len(m.group(0)), answer_lower)
+        flag_msg = f"Patient said \"{r.answer}\" when asked: {r.question}"
         for pattern, severity in _CONCERN_PATTERNS:
-            for m in re.finditer(rf"\b{re.escape(pattern)}\b", answer_lower):
-                if _is_negated(answer_lower, m.start()):
+            for m in re.finditer(rf"\b{re.escape(pattern)}\b", scan):
+                if _is_negated(scan, m.start(), allow_list=pattern not in _VERB_PATTERNS):
                     continue
-                flag_msg = f"Patient said \"{r.answer}\" when asked: {r.question}"
                 if flag_msg not in flagged:
                     flagged.append(flag_msg)
                 if _ACTION_PRIORITY[severity] > _ACTION_PRIORITY[action]:
                     action = severity
                 break
+
+        yes_no = _yes_no_concern(r.question, r.answer)
+        if yes_no:
+            if flag_msg not in flagged:
+                flagged.append(flag_msg)
+            if _ACTION_PRIORITY[yes_no] > _ACTION_PRIORITY[action]:
+                action = yes_no
 
         vital = check_vitals(r.question, r.answer, r.topic)
         if vital:
