@@ -37,14 +37,34 @@ def load_cases(path: Path = DATASET) -> list[dict]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
-def predict(case: dict, ai: AIAssist | None) -> tuple[str, str]:
-    """Return (rules_action, final_action) for one case."""
+def predict(case: dict, ai: AIAssist | None, failures: list[str] | None = None) -> tuple[str, str]:
+    """Return (rules_action, final_action) for one case. Failed model calls are added to `failures`."""
     responses = [CheckInResponse(**r) for r in case["responses"]]
     flags, rules_action = _detect_flags(responses)
     if ai is None or not ai.enabled:
         return rules_action, rules_action
     out = ai.assist(case["conditions"], responses, flags, rules_action, with_overview=False)
+    if failures is not None:
+        failures.extend(out.failed)
     return rules_action, out.action
+
+
+def ai_failure_note(n_cases: int, failures: list[str]) -> str:
+    """Warning for the report when model calls failed ("" if none did).
+
+    A failed tier falls back to the rules result, so a run where every triage call failed would
+    otherwise print a "Rules + AI" section identical to the rules. That run is stopped instead.
+    """
+    if not failures:
+        return ""
+    tiers = Counter(f.split(": ", 1)[0] for f in failures)
+    errors = ", ".join(f"{e} x{n}" for e, n in Counter(f.split(": ", 1)[-1] for f in failures).most_common())
+    if tiers["triage"] >= n_cases:
+        raise SystemExit(f"All {n_cases} triage calls failed ({errors}). Check the API key and model settings. "
+                         "No report was written: every case fell back to the rules, so there are no AI results.")
+    return (f"**Warning: {tiers['triage']} of {n_cases} triage calls and {tiers['review']} review calls failed "
+            f"({errors}). Those cases fell back to the rules result, so these numbers understate the AI tiers. "
+            "Re-run before using them.**")
 
 
 def summarize(cases: list[dict], preds: list[str]) -> dict:
@@ -128,9 +148,15 @@ def main() -> None:
                      "(ANTHROPIC_API_KEY, or AI_PROVIDER=vertex with GCP_PROJECT).")
         print(f"Running {len(cases)} cases through triage ({config.AI_MODEL_TRIAGE}) and, when needed, "
               f"review ({config.AI_MODEL_REVIEW})...", file=sys.stderr)
-        final = [predict(c, ai)[1] for c in cases]
-        sections.append(render(f"Rules + AI (triage {config.AI_MODEL_TRIAGE}, review {config.AI_MODEL_REVIEW})",
-                               summarize(cases, final)))
+        failures: list[str] = []
+        final = [predict(c, ai, failures)[1] for c in cases]
+        note = ai_failure_note(len(cases), failures)      # stops the run if no triage call succeeded
+        section = render(f"Rules + AI (triage {config.AI_MODEL_TRIAGE}, review {config.AI_MODEL_REVIEW})",
+                         summarize(cases, final))
+        if note:
+            print(note, file=sys.stderr)
+            section = section.replace("\n\n", f"\n\n{note}\n\n", 1)    # right under the heading
+        sections.append(section)
         if any("category" in c for c in cases):
             sections.append("### Rules + AI, by category\n\n" + render_by_category(cases, final))
 
