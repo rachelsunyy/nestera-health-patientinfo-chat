@@ -17,6 +17,8 @@ Then open two browser windows side by side:
 - The patient window at http://localhost:8501/patient. It shows only what a patient sees.
 - The clinician window at http://localhost:8501/clinician. It shows only the dashboard.
 
+Each window first shows a sign-in card. Sign in to the patient window with username `patient` and the clinician window with username `clinician`; the password for both is `nestera`. The demo accounts are shown on the card. This is a placeholder sign-in for the prototype, not real security, so say so if anyone asks.
+
 The clinician roster refreshes itself every 10 seconds, and a **Refresh** button above it refreshes it at once. A patient's detail screen does not refresh by itself. Click its **Refresh** button or go **Back to roster**.
 
 http://localhost:8501 itself is a landing page with an **I'm a patient** card and an **I'm a clinician** card. Use it if you want to show how someone picks their role. It is the only screen that offers both.
@@ -27,7 +29,7 @@ The seed script writes six demo patients into `patient_data/`. Their ids start w
 
 Dates are relative to today. Seed on the day of the demo. If you seed the day before, every demo patient shows Not started.
 
-**Reset between rehearsals.** Run `python scripts/seed_demo.py --reset`, then reload both browser windows. The patient window goes back to the name picker. This removes the live check-ins and the doctor question you added, and puts the demo patients back to their starting state. Running it twice gives the same result.
+**Reset between rehearsals.** Run `python scripts/seed_demo.py --reset`, then reload both browser windows and sign in again. The patient window goes back to the name picker. This removes the live check-ins and the doctor question you added, and puts the demo patients back to their starting state. Running it twice gives the same result.
 
 What the seed prints:
 
@@ -57,7 +59,7 @@ What to say:
 
 ### 1:30 Patient side, live check-in (2.5 minutes)
 
-1. In the patient window, the screen asks "Who is checking in today?".
+1. In the patient window, sign in as `patient` / `nestera`. The screen asks "Who is checking in today?".
 2. In **Your name**, pick **Grace Thompson**, then click **Start**.
 3. The chat opens with "Hello Grace!" and says it will ask 8 questions. The progress bar reads "0 of 8 questions answered". A red banner tells the patient to call 911 in an emergency.
 4. Type these answers exactly, pressing Enter after each one:

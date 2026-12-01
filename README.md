@@ -74,7 +74,7 @@ pip install -r requirements.txt
 streamlit run streamlit_app.py
 ```
 
-Then open http://localhost:8501. The landing page offers two experiences, each at its own URL:
+Then open http://localhost:8501. The landing page offers two experiences, each at its own URL. Each one starts with a placeholder sign-in: username `patient` or `clinician`, password `nestera` (change them with `DEMO_PATIENT_USERNAME`, `DEMO_PATIENT_PASSWORD`, `DEMO_CLINICIAN_USERNAME` and `DEMO_CLINICIAN_PASSWORD`). It is not authentication; see Important Notes.
 
 - http://localhost:8501/patient is the patient check-in. It shows only what a patient sees. Add `?patient=<id>` to skip the name picker, as in `/patient?patient=patient_001`.
 - http://localhost:8501/clinician is the clinician dashboard: today's roster, then each patient's summary, trends and added questions. `?patient=<id>` opens that patient directly.
@@ -256,6 +256,7 @@ There is no "HIPAA-approved model". What matters is the **agreement and service*
 ├── streamlit_app.py          # Web interface entry point: routes /, /patient and /clinician
 ├── views/
 │   ├── landing.py            # / : choose the patient or the clinician experience
+│   ├── auth.py               # Placeholder sign-in card in front of /patient and /clinician (not secure)
 │   ├── patient.py            # /patient : name picker, then the check-in chat
 │   ├── clinician.py          # /clinician : roster, then one patient's summary, trends and questions
 │   ├── registration.py       # Reads an uploaded patient record JSON: new, existing, or why it was rejected
@@ -309,7 +310,8 @@ There is no "HIPAA-approved model". What matters is the **agreement and service*
 
 ## Important Notes
 
+- **The sign-in is a placeholder, not security.** Each role has one shared sample account whose password is shown on the sign-in page, and being signed in lasts only for the browser session. Before any real patient data, replace it with real identity and per-user roles, for example `st.login` with the organization's identity provider, or Identity-Aware Proxy in front of Cloud Run.
 - **By default no AI model is used.** The patient check-in is deterministic unless the optional conversational mode (`AI_CONVERSATION_ENABLED`) is turned on. Clinician summaries can optionally be enhanced with Claude (see above).
 - **No real patient data should be committed to this repository.** The `patient_data/` directory and `.env` files are excluded via `.gitignore`.
-- The app has no authentication by default. Enable Google IAM or add a password layer before using with real patient data.
+- Apart from the placeholder sign-in, the app has no authentication. Keep the Cloud Run service private (Google IAM) and add real sign-in before using it with real patient data.
 - A patient can check in more than once a day. Every check-in and its summary is kept; the dashboard shows the latest of today's check-ins and how many there were.

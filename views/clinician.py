@@ -8,6 +8,7 @@ import pandas as pd
 import streamlit as st
 
 import ui_theme
+from views import auth
 from agents.summary_agent import SummaryAgent
 from agents.trends import IMPROVING, VITAL_LABELS, WINDOW, WORSENING, assess_trend
 from data.models import DoctorQuestions, PatientRecord
@@ -147,8 +148,9 @@ def register_patient(names: dict[str, str]) -> None:
 def roster_list() -> None:
     names = patient_names(db)
     today = date.today().isoformat()
-    with st.container(horizontal=True, vertical_alignment="center"):
-        st.caption(f"Updated {datetime.now():%-I:%M:%S %p}. Refreshes every {ROSTER_REFRESH_SECONDS} seconds.")
+    with st.container(horizontal=True, horizontal_alignment="center", vertical_alignment="center"):
+        st.caption(f"Updated {datetime.now():%-I:%M:%S %p}. Refreshes every {ROSTER_REFRESH_SECONDS} seconds.",
+                   width="content")
         st.button("Refresh", icon=":material/refresh:", type="tertiary", key="refresh_roster")
     if not names:
         st.info("No patients are registered yet. Register one below.")
@@ -310,6 +312,8 @@ db = get_db()
 names = patient_names(db)
 st.set_page_config(page_title="Clinician Dashboard · Nestera Health", layout="wide")
 ui_theme.brand_header()
+auth.require_sign_in("clinician")
+auth.sign_out_bar("clinician")
 
 if "clinician_patient_id" not in st.session_state:
     linked = st.query_params.get("patient")

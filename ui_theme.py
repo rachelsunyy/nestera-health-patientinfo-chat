@@ -44,15 +44,15 @@ h1, h2, h3, .nh-hero h1 { color: var(--nh-ink); font-family: var(--nh-serif) !im
 [data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] li, label, textarea, input,
 [data-testid="stCaptionContainer"], button, [data-baseweb="tab"] { font-family: var(--nh-sans) !important; }
 
-/* Brand bar */
-.nh-brand { display: flex; align-items: center; gap: 0.8rem; margin-bottom: 0.4rem; }
+/* Brand bar, centered over every page */
+.nh-brand { display: flex; align-items: center; justify-content: center; gap: 0.8rem; margin-bottom: 0.4rem; }
 .nh-logo { width: 44px; height: 40px; flex: none; }
 .nh-logo svg { width: 100%; height: 100%; display: block; }
 .nh-brand-name { font-size: 1.35rem; font-weight: 600; color: var(--nh-ink); line-height: 1.1; letter-spacing: -0.02em; }
 .nh-brand-sub  { font-size: 0.74rem; color: var(--nh-muted); margin-top: 0.15rem; }
 
 /* Page hero */
-.nh-hero { margin: 1.1rem 0 1.4rem; padding-bottom: 1.1rem; border-bottom: 1px solid var(--nh-line); }
+.nh-hero { margin: 1.1rem 0 1.4rem; padding-bottom: 1.1rem; border-bottom: 1px solid var(--nh-line); text-align: center; }
 .nh-hero h1 { font-size: 1.85rem; line-height: 1.25; margin: 0 0 0.35rem; padding: 0; }
 .nh-hero p  { color: var(--nh-muted); margin: 0; font-size: 0.92rem; }
 
@@ -62,6 +62,7 @@ h1, h2, h3, .nh-hero h1 { color: var(--nh-ink); font-family: var(--nh-serif) !im
   padding: 1rem 1.2rem;
 }
 .nh-kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.9rem; margin-bottom: 1.4rem; }
+.nh-kpi { text-align: center; }
 .nh-kpi-label { font-size: 0.72rem; color: var(--nh-muted); text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600; }
 .nh-kpi-value { font-size: 2rem; font-weight: 600; color: var(--nh-ink); line-height: 1.2; }
 .nh-kpi.amber .nh-kpi-value { color: var(--nh-amber); }
@@ -82,26 +83,45 @@ h1, h2, h3, .nh-hero h1 { color: var(--nh-ink); font-family: var(--nh-serif) !im
 .st-key-roster { background: var(--nh-surface); border: 1px solid var(--nh-line); border-radius: 12px;
                  overflow: hidden; gap: 0; }
 .st-key-roster > div { padding: 0.55rem 1rem; }
+.st-key-roster > div:last-child { padding-bottom: 0.9rem; }   /* keep wrapped text off the card's bottom edge */
 [class*="st-key-roster_row_"] { border-top: 1px solid var(--nh-line); }
+/* Open buttons sit centered in their column, level with the row */
+[class*="st-key-open_"] { display: flex; justify-content: center; }
 .nh-roster-row { display: grid; grid-template-columns: 1.3fr 1.6fr 1fr 1fr; gap: 1rem; align-items: center;
                  color: var(--nh-ink); font-size: 0.9rem; }
 .nh-roster-row .nh-sub { color: var(--nh-muted); font-size: 0.78rem; }
 .nh-roster-head { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600;
                   color: var(--nh-muted); }
 
-/* Landing role cards */
-[class*="st-key-role_"] { background: var(--nh-surface); border-radius: 12px; padding: 0.6rem 0.4rem; }
-[class*="st-key-role_"] [data-testid="stPageLink"] a { background: var(--nh-primary); border-radius: 999px; }
+/* Landing role cards: centered text and a centered pill link */
+[class*="st-key-role_"] { background: var(--nh-surface); border-radius: 12px; padding: 1rem 1.2rem 1.2rem; text-align: center; }
+[class*="st-key-role_"] [data-testid="stPageLink"] a {
+  background: var(--nh-primary); border-radius: 999px; padding: 0.45rem 1.3rem;
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem;
+}
+[class*="st-key-role_"] [data-testid="stPageLink"] a:hover { background: var(--nh-primary-dark); }
+[class*="st-key-role_"] [data-testid="stMarkdownContainer"], [class*="st-key-role_"] h3 { text-align: center; }
+[class*="st-key-role_"] [data-testid="stHeadingWithActionElements"] { justify-content: center; }
 [class*="st-key-role_"] [data-testid="stPageLink"] a * { color: #fff !important; font-weight: 600; }
+
+/* Sign-in card and the patient's name picker: a narrow centered column */
+.st-key-sign_in_card, .st-key-picker { max-width: 440px; margin-left: auto; margin-right: auto; width: 100%; }
+.st-key-sign_in_card { background: var(--nh-surface); border-radius: 12px; padding: 0.4rem 0.6rem; }
+.st-key-sign_in_card [data-testid="stCaptionContainer"] { text-align: center; }
+/* Fields inside the cream card need their own fill, or they disappear into it */
+.st-key-sign_in_card [data-testid="stTextInputRootElement"] {
+  background: #fff; border: 1px solid var(--nh-line); border-radius: 8px;
+}
 
 /* Detail header */
 .nh-detail { display: grid; grid-template-columns: 1.2fr 1.6fr 1fr; gap: 1rem; }
+.nh-detail .nh-kpi { text-align: center; }
 .nh-detail .nh-kpi-value { font-size: 1.05rem; font-weight: 600; }
 
 /* Emergency notice */
 .nh-emergency {
   background: var(--nh-red-bg); color: var(--nh-red); border: 1px solid #D9A99B; border-radius: 12px;
-  padding: 0.7rem 1rem; font-size: 0.85rem; margin: 0.4rem 0 1.2rem;
+  padding: 0.7rem 1rem; font-size: 0.85rem; margin: 0.4rem 0 1.2rem; text-align: center;
 }
 
 /* Chat */
@@ -114,21 +134,35 @@ h1, h2, h3, .nh-hero h1 { color: var(--nh-ink); font-family: var(--nh-serif) !im
 }
 [data-testid="stChatMessage"] p { font-size: 0.98rem; line-height: 1.6; }
 
-/* Buttons: steel-blue primary, rounded like the site's "Book a demo" CTA */
-.stButton > button, .stDownloadButton > button {
+/* Buttons: steel-blue primary, rounded like the site's "Book a demo" CTA. Every button gets the same
+   padding and centered content, so labels and icons sit inside the pill instead of touching its edge. */
+.stButton > button, .stDownloadButton > button, .stFormSubmitButton > button {
   border-radius: 999px; font-weight: 600; border: 1px solid var(--nh-primary);
+  padding: 0.4rem 1.2rem; min-height: 2.4rem; line-height: 1.2;
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem; white-space: nowrap;
 }
-.stButton > button[kind="primary"] { background: var(--nh-primary); color: #fff; }
-.stButton > button[kind="primary"]:hover { background: var(--nh-primary-dark); border-color: var(--nh-primary-dark); }
+.stButton > button p, .stFormSubmitButton > button p { margin: 0; }
+.stButton > button[kind="primary"], .stFormSubmitButton > button {
+  background: var(--nh-primary); border-color: var(--nh-primary); color: #fff;
+}
+.stButton > button[kind="primary"]:hover, .stFormSubmitButton > button:hover {
+  background: var(--nh-primary-dark); border-color: var(--nh-primary-dark); color: #fff;
+}
 .stButton > button[kind="secondary"] { background: transparent; color: var(--nh-ink); }
 .stButton > button[kind="secondary"]:hover { background: var(--nh-sky); color: var(--nh-ink); }
+/* Tertiary buttons (Refresh, Back to roster, Sign out, Start over): a light outline pill */
+.stButton > button[kind="tertiary"] {
+  background: transparent; color: var(--nh-ink); border-color: var(--nh-line); padding: 0.3rem 1rem; min-height: 2.1rem;
+}
+.stButton > button[kind="tertiary"]:hover { background: var(--nh-sky); border-color: var(--nh-sky); color: var(--nh-ink); }
 
 /* No page uses the sidebar, so never offer a control to open an empty one */
 [data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"],
 [data-testid="stExpandSidebarButton"] { display: none !important; }
 
-/* Progress bar track */
+/* Progress bar track, with its label centered like the rest of the page */
 [data-testid="stProgress"] [role="progressbar"] { background: var(--nh-line); }
+[data-testid="stProgress"] [data-testid="stMarkdownContainer"] { text-align: center; }
 
 /* Tabs */
 button[data-baseweb="tab"] { font-weight: 600; }
